@@ -140,15 +140,20 @@ queued → downloading → verifying → installing → done
 
 ## 仓库服务器
 
-仓库工具在 [`tools/modelzoo/`](../tools/modelzoo/README.md)，只依赖 Python 3.10 标准库：
+仓库服务端是独立项目 **[ax-model-zoo](https://github.com/AXERA-TECH/ax-model-zoo)**，
+协议的权威定义也在那边。Manager 只实现客户端，不包含服务端工具。
+
+服务端常用命令：
 
 ```bash
-python3 axzoo.py --root /data/qtang/modelzoo-ax8860 add /mnt/tangqi/Qwen3.5-0.8B-AX8860-llama.cpp
-python3 axzoo.py --root /data/qtang/modelzoo-ax8860 build
-python3 axzoo.py --root /data/qtang/modelzoo-ax8860 serve --port 8090
+axzoo --root /srv/modelzoo add /path/to/models/Qwen3.5-0.8B-AX8860-llama.cpp
+axzoo --root /srv/modelzoo build
+axzoo --root /srv/modelzoo serve --port 8090
 ```
 
 也可以直接用 nginx 托管同一个目录（需要 `Accept-Ranges: bytes`）。
+目录规范、`manifest.json` / `index.json` 字段定义见
+[ax-model-zoo/docs/REGISTRY.md](https://github.com/AXERA-TECH/ax-model-zoo/blob/main/docs/REGISTRY.md)。
 
 ## 安全
 
