@@ -27,6 +27,12 @@ class Settings:
     max_npu_temp_c: float = 85.0
     auth_token: str = ""
     allowed_origins: tuple[str, ...] = ()
+    registry_enabled: bool = False
+    registry_url: str = ""
+    registry_token: str = ""
+    registry_cache_ttl_seconds: int = 300
+    download_max_concurrency: int = 1
+    download_speed_limit_mbps: int = 0
 
     def __post_init__(self) -> None:
         for name in ("manager_port", "llama_port_min", "llama_port_max"):
@@ -48,6 +54,17 @@ class Settings:
             raise ValueError("memory thresholds cannot be negative")
         if not 40.0 <= self.max_npu_temp_c <= 120.0:
             raise ValueError("max_npu_temp_c must be between 40 and 120")
+        if self.registry_enabled and not self.registry_url:
+            raise ValueError("registry_enabled requires registry_url")
+        if self.registry_url:
+            if not self.registry_url.startswith(("http://", "https://")):
+                raise ValueError("registry_url must start with http:// or https://")
+        if self.registry_cache_ttl_seconds < 0:
+            raise ValueError("registry_cache_ttl_seconds cannot be negative")
+        if self.download_max_concurrency < 1:
+            raise ValueError("download_max_concurrency must be at least 1")
+        if self.download_speed_limit_mbps < 0:
+            raise ValueError("download_speed_limit_mbps cannot be negative")
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -65,6 +82,10 @@ class Settings:
             "max_npu_temp_c": self.max_npu_temp_c,
             "authentication": bool(self.auth_token),
             "allowed_origins": list(self.allowed_origins),
+            "registry_enabled": self.registry_enabled,
+            "registry_url": self.registry_url,
+            "registry_configured": bool(self.registry_url),
+            "registry_cache_ttl_seconds": self.registry_cache_ttl_seconds,
         }
 
 
@@ -108,4 +129,10 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
         max_npu_temp_c=float(values.get("max_npu_temp_c", 85.0)),
         auth_token=str(values.get("auth_token", "")),
         allowed_origins=tuple(str(item) for item in values.get("allowed_origins", [])),
+        registry_enabled=bool(values.get("registry_enabled", False)),
+        registry_url=str(values.get("registry_url", "")).rstrip("/"),
+        registry_token=str(values.get("registry_token", "")),
+        registry_cache_ttl_seconds=int(values.get("registry_cache_ttl_seconds", 300)),
+        download_max_concurrency=int(values.get("download_max_concurrency", 1)),
+        download_speed_limit_mbps=int(values.get("download_speed_limit_mbps", 0)),
     )

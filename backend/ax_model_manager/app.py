@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .config import Settings, load_settings
+from .downloader import DownloadEngine
 from .jobs import Job, JobStore
 from .manifest import is_safe_id, validate_manifest
 from .process import (
@@ -28,6 +29,7 @@ from .process import (
     RuntimeHandle,
     SystemdRunManager,
 )
+from .registry import RegistryClient, compare_models, is_safe_registry_id
 from .scanner import ModelRootError, scan_models, summary
 
 
@@ -270,6 +272,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def invalidate_scan_cache() -> None:
         scan_cache["expires_at"] = 0.0
+
+    app.state.registry = RegistryClient(selected, Path(selected.data_dir))
+    app.state.downloads = DownloadEngine(
+        selected,
+        app.state.registry,
+        Path(selected.data_dir),
+        on_installed=lambda _model_id: invalidate_scan_cache(),
+    )
 
     def cached_scan_models(
         model_root: Path,
@@ -1391,6 +1401,82 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return {"job": existing.public(), "existing": True}
         job = begin_start(request, record, body)
         return {"job": job.public(), "existing": False}
+
+    @app.get("/api/v1/registry", dependencies=[Depends(require_auth)])
+    async def registry_info() -> dict[str, Any]:
+        registry = app.state.registry
+        info = registry.info()
+        info["jobs"] = [job.public() for job in app.state.downloads.list()]
+        return info
+
+    @app.get("/api/v1/registry/models", dependencies=[Depends(require_auth)])
+    async def registry_models() -> dict[str, Any]:
+        try:
+            records = cached_scan_models(
+                Path(app.state.settings.model_root),
+                Path(app.state.settings.data_dir) / "models",
+            )
+        except ModelRootError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        local_models = [summary(item) for item in records]
+        rows = compare_models(app.state.registry, local_models)
+        return {
+            "models": rows,
+            "registry": app.state.registry.info(),
+            "downloads": [job.public() for job in app.state.downloads.list()],
+        }
+
+    @app.post("/api/v1/registry/refresh", dependencies=[Depends(require_auth)])
+    async def registry_refresh() -> dict[str, Any]:
+        app.state.registry.refresh()
+        return app.state.registry.info()
+
+    @app.post(
+        "/api/v1/registry/models/{model_id}/install",
+        dependencies=[Depends(require_auth), Depends(require_control)],
+    )
+    async def registry_install(model_id: str) -> dict[str, Any]:
+        if not is_safe_registry_id(model_id):
+            raise HTTPException(status_code=400, detail="invalid model id")
+        if not app.state.registry.configured:
+            raise HTTPException(status_code=503, detail="registry is not configured")
+        entry = app.state.registry.entry(model_id)
+        if entry is None:
+            raise HTTPException(status_code=404, detail=f"model not in registry: {model_id}")
+        job = app.state.downloads.submit(model_id, str(entry.get("revision") or ""))
+        return {"job": job.public()}
+
+    @app.get("/api/v1/downloads", dependencies=[Depends(require_auth)])
+    async def downloads() -> dict[str, Any]:
+        return {"jobs": [job.public() for job in app.state.downloads.list()]}
+
+    @app.get("/api/v1/downloads/{job_id}", dependencies=[Depends(require_auth)])
+    async def download_job(job_id: str) -> dict[str, Any]:
+        job = app.state.downloads.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
+        return job.public()
+
+    @app.post("/api/v1/downloads/{job_id}/pause", dependencies=[Depends(require_auth)])
+    async def download_pause(job_id: str) -> dict[str, Any]:
+        job = app.state.downloads.pause(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
+        return job.public()
+
+    @app.post("/api/v1/downloads/{job_id}/resume", dependencies=[Depends(require_auth)])
+    async def download_resume(job_id: str) -> dict[str, Any]:
+        job = app.state.downloads.resume(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
+        return job.public()
+
+    @app.post("/api/v1/downloads/{job_id}/cancel", dependencies=[Depends(require_auth)])
+    async def download_cancel(job_id: str) -> dict[str, Any]:
+        job = app.state.downloads.cancel(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
+        return job.public()
 
     @app.get("/api/v1/runtimes", dependencies=[Depends(require_auth)])
     async def runtimes(request: Request) -> dict[str, Any]:

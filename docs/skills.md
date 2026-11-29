@@ -28,7 +28,8 @@ Model Manager 不包含 tempmon agent，部署前需先安装并确认 `http://<
   │   ├── 管理、配置、manifest、profile
   │   ├── start / stop / restart / switch
   │   ├── jobs / logs / audit
-  │   └── resources / dashboard
+  │   ├── resources / dashboard
+  │   └── registry / downloads（内网 ModelZoo）
   │
   └── llama-server :18080-18089
       ├── /v1/models
@@ -53,6 +54,15 @@ Model Manager 不包含 tempmon agent，部署前需先安装并确认 `http://<
 | Prometheus 累计指标 | llama-server `/metrics` |
 | 快速人工聊天冒烟 | Manager 内嵌 Lite WebUI，实际请求仍直连 llama-server |
 | 板端原始资源数据 | tempmon `:8080/api/stats` |
+
+内网模型仓库（可选）：
+  ModelZoo :8090（静态 HTTP，支持 Range）
+      ├── /index.json
+      ├── /models/<id>/manifest.json
+      └── /models/<id>/<file>
+
+Manager 配置 `registry_url` 后，「仓库」Tab 可以列出模型、比对本地版本、
+增量下载并原子安装，详见 [`REGISTRY.md`](REGISTRY.md)。
 
 ## 3. 基本变量与认证
 

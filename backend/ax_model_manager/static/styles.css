@@ -307,6 +307,34 @@ code, pre, .mono {
 
 /* ---------- Models ---------- */
 .model-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+
+/* Registry tab */
+.registry-status { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.registry-url { font-family: var(--mono, monospace); font-size: 12px; opacity: 0.75; }
+.registry-hint { font-size: 12px; opacity: 0.6; }
+.registry-progress { margin-top: 8px; }
+.registry-progress .bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-inset, #eef1f5);
+  overflow: hidden;
+}
+.registry-progress .bar > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent, #2f6fed);
+  border-radius: 999px;
+  transition: width 0.3s ease;
+}
+.registry-progress .meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  opacity: 0.7;
+  margin-top: 4px;
+}
 .model-card {
   background: var(--surface); border: 1px solid var(--border);
   border-radius: 20px; padding: 16px 18px;

@@ -22,6 +22,7 @@
   <nav class="tabs" id="tabs" aria-label="主导航">
     <a class="tab-link active" data-tab="overview" href="#overview">概览</a>
     <a class="tab-link" data-tab="models" href="#models">模型</a>
+    <a class="tab-link" data-tab="registry" href="#registry">仓库</a>
     <a class="tab-link" data-tab="verify" href="#verify">验证</a>
     <a class="tab-link" data-tab="jobs" href="#jobs">任务</a>
     <a class="tab-link" data-tab="settings" href="#settings">设置</a>
@@ -147,6 +148,28 @@
       </div>
     </div>
     <div id="models" class="model-grid"></div>
+  </section>
+
+  <section id="tab-registry" class="tab-panel">
+    <div class="toolbar">
+      <div class="registry-status">
+        <span id="registry-state" class="pill">未配置</span>
+        <span id="registry-url" class="registry-url">—</span>
+        <span id="registry-synced" class="registry-hint"></span>
+      </div>
+      <div class="toolbar-right">
+        <select id="registry-filter" class="select" aria-label="仓库状态筛选">
+          <option value="">全部状态</option>
+          <option value="outdated">有更新</option>
+          <option value="not_installed">未安装</option>
+          <option value="installed">已安装</option>
+          <option value="untracked">已安装（未记录版本）</option>
+          <option value="local_only">仅本地</option>
+        </select>
+        <button id="registry-refresh" class="btn small">刷新索引</button>
+      </div>
+    </div>
+    <div id="registry-models" class="model-grid"></div>
   </section>
 
   <section id="tab-verify" class="tab-panel">

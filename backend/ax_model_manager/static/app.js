@@ -16,6 +16,9 @@ let currentConfig = {};
 let selectedApiModel = null;
 let confirmResolve = null;
 let launchPreviewCommand = '';
+let lastRegistryModels = [];
+let lastRegistryInfo = { configured: false };
+let lastRegistryDownloads = [];
 const CONTEXT_OPTIONS = [4096, 8192, 16384, 32768, 65536, 131072, 262144];
 
 tokenInput.value = localStorage.getItem('axmm.token') || '';
@@ -797,6 +800,205 @@ function renderModels(models, config = {}) {
   }
 }
 
+const REGISTRY_STATUS = {
+  installed: { label: '已安装', cls: 'running' },
+  outdated: { label: '有更新', cls: 'loading' },
+  not_installed: { label: '未安装', cls: '' },
+  untracked: { label: '已安装（未记录版本）', cls: 'running' },
+  local_only: { label: '仅本地', cls: 'failed' },
+};
+
+function registryStatus(status) {
+  return REGISTRY_STATUS[status] || { label: status || '未知', cls: '' };
+}
+
+function emptyHint(text) {
+  const empty = document.createElement('div');
+  empty.className = 'message';
+  empty.textContent = text;
+  return empty;
+}
+
+function renderRegistry(models, registry, downloads) {
+  const grid = $('registry-models');
+  const statePill = $('registry-state');
+  const urlEl = $('registry-url');
+  const syncedEl = $('registry-synced');
+  if (!grid || !statePill) return;
+
+  if (!registry || !registry.configured) {
+    statePill.className = 'pill failed';
+    statePill.textContent = '未配置';
+    urlEl.textContent = '在 config.json 里设置 registry_url';
+    syncedEl.textContent = '';
+    grid.replaceChildren(emptyHint('尚未配置内网模型仓库'));
+    return;
+  }
+
+  statePill.className = `pill ${registry.reachable ? 'running' : 'failed'}`;
+  statePill.textContent = registry.reachable
+    ? '已连接'
+    : (registry.from_cache ? '离线（缓存）' : '连接失败');
+  urlEl.textContent = registry.url || '—';
+  urlEl.title = registry.error || '';
+  syncedEl.textContent = registry.generated_at
+    ? `索引 ${formatTime(registry.generated_at)} · ${registry.model_count ?? 0} 个模型`
+    : '';
+
+  const filter = $('registry-filter')?.value || '';
+  const jobsByModel = new Map((downloads || []).map(job => [job.model, job]));
+  const rows = (models || []).filter(model => !filter || model.status === filter);
+  grid.replaceChildren();
+
+  for (const model of rows) {
+    const job = jobsByModel.get(model.id);
+    const status = registryStatus(model.status);
+    const card = document.createElement('article');
+    card.className = 'model-card';
+
+    const title = document.createElement('div');
+    title.className = 'model-title';
+    const icon = document.createElement('div');
+    const iconInfo = modelIcon(model);
+    icon.className = `model-icon ${iconInfo.cls}`;
+    icon.textContent = iconInfo.text;
+    const name = document.createElement('strong');
+    name.textContent = model.name || model.id;
+    name.title = model.name || model.id;
+    const pill = document.createElement('span');
+    pill.className = `pill ${status.cls}`;
+    pill.textContent = status.label;
+    title.append(icon, name, pill);
+
+    const id = document.createElement('div');
+    id.className = 'model-id';
+    id.textContent = model.id;
+    id.title = model.id;
+
+    const metadata = document.createElement('div');
+    metadata.className = 'metadata';
+    for (const item of [
+      formatSize(model.size_bytes || 0),
+      ...(model.capabilities || []),
+      model.revision ? `版本 ${model.revision}` : '',
+      model.local_revision && model.local_revision !== model.revision
+        ? `本地 ${model.local_revision}` : '',
+    ].filter(Boolean)) {
+      const chip = document.createElement('span');
+      chip.className = 'pill';
+      chip.textContent = item;
+      metadata.append(chip);
+    }
+
+    const message = document.createElement('div');
+    message.className = 'message';
+    if (job && ['failed'].includes(job.state) && job.error) {
+      message.classList.add('error');
+      message.textContent = job.error;
+    } else if (model.status === 'outdated') {
+      message.textContent = '仓库有新版本，可增量更新';
+    } else if (model.status === 'not_installed') {
+      message.textContent = '点击安装从内网仓库下载';
+    } else if (model.status === 'untracked') {
+      message.textContent = '本地已存在，但不是从仓库安装的';
+    } else if (model.status === 'local_only') {
+      message.textContent = '仅存在于本机，仓库中没有';
+    } else {
+      message.textContent = '与仓库版本一致';
+    }
+
+    card.append(title, id, metadata, message);
+
+    if (job && ['queued', 'downloading', 'verifying', 'installing', 'paused'].includes(job.state)) {
+      const percent = job.total_bytes
+        ? Math.round((job.downloaded_bytes / job.total_bytes) * 100) : 0;
+      const progress = document.createElement('div');
+      progress.className = 'registry-progress';
+      const bar = document.createElement('div');
+      bar.className = 'bar';
+      const fill = document.createElement('span');
+      fill.style.width = `${Math.min(100, percent)}%`;
+      bar.append(fill);
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      const left = document.createElement('span');
+      left.textContent = `${formatSize(job.downloaded_bytes)} / ${formatSize(job.total_bytes)}`;
+      const right = document.createElement('span');
+      const speed = job.speed_bps ? `${(job.speed_bps / 1e6).toFixed(1)} MB/s` : '';
+      const eta = job.eta_seconds ? `剩余 ${Math.round(job.eta_seconds)}s` : '';
+      right.textContent = [speed, eta, job.current_file].filter(Boolean).join(' · ');
+      meta.append(left, right);
+      progress.append(bar, meta);
+      card.append(progress);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'model-actions';
+    const busy = job && ['queued', 'downloading', 'verifying', 'installing'].includes(job.state);
+    if (busy) {
+      const pause = document.createElement('button');
+      pause.className = 'small';
+      pause.textContent = '暂停';
+      pause.onclick = () => registryJob(job.job_id, 'pause');
+      const cancel = document.createElement('button');
+      cancel.className = 'small';
+      cancel.textContent = '取消';
+      cancel.onclick = () => registryJob(job.job_id, 'cancel');
+      actions.append(pause, cancel);
+    } else if (job && job.state === 'paused') {
+      const resume = document.createElement('button');
+      resume.className = 'small primary';
+      resume.textContent = '继续';
+      resume.onclick = () => registryJob(job.job_id, 'resume');
+      const cancel = document.createElement('button');
+      cancel.className = 'small';
+      cancel.textContent = '取消';
+      cancel.onclick = () => registryJob(job.job_id, 'cancel');
+      actions.append(resume, cancel);
+    } else if (job && job.state === 'failed') {
+      const retry = document.createElement('button');
+      retry.className = 'small primary';
+      retry.textContent = '重试';
+      retry.onclick = () => registryJob(job.job_id, 'resume');
+      actions.append(retry);
+    } else if (model.status === 'outdated' || model.status === 'not_installed'
+               || model.status === 'untracked') {
+      const install = document.createElement('button');
+      install.className = 'small primary';
+      install.textContent = model.status === 'outdated' ? '更新到最新'
+        : (model.status === 'untracked' ? '登记为仓库版本' : '安装');
+      install.onclick = () => registryInstall(model.id);
+      actions.append(install);
+    }
+    if (actions.children.length) card.append(actions);
+    grid.append(card);
+  }
+
+  if (!rows.length) {
+    grid.append(emptyHint(
+      (models || []).length ? '当前筛选条件下没有模型' : '仓库里还没有模型',
+    ));
+  }
+}
+
+async function registryInstall(modelId) {
+  try {
+    await api(`/api/v1/registry/models/${encodeURIComponent(modelId)}/install`, { method: 'POST' });
+    await refresh();
+  } catch (error) {
+    showAlert(error.message);
+  }
+}
+
+async function registryJob(jobId, action) {
+  try {
+    await api(`/api/v1/downloads/${jobId}/${action}`, { method: 'POST' });
+    await refresh();
+  } catch (error) {
+    showAlert(error.message);
+  }
+}
+
 function renderJobs(jobs) {
   const container = $('jobs');
   container.replaceChildren();
@@ -855,11 +1057,12 @@ function renderAudit(records) {
 
 async function refresh() {
   try {
-    const [dashboard, models, jobs, audit] = await Promise.all([
+    const [dashboard, models, jobs, audit, registryPayload] = await Promise.all([
       api('/api/v1/dashboard'),
       api('/api/v1/models'),
       api('/api/v1/jobs'),
       api('/api/v1/audit?limit=100'),
+      api('/api/v1/registry/models').catch(() => null),
     ]);
     clearAlert();
     controlEnabled = Boolean(dashboard.config?.enable_control);
@@ -901,6 +1104,14 @@ async function refresh() {
     renderDeviceResources(resources);
     renderRuntimeReconciliation(dashboard.runtime_reconciliation || {});
     renderModels(models.models, dashboard.config || {});
+    lastRegistryModels = registryPayload?.models || [];
+    lastRegistryInfo = registryPayload?.registry || { configured: false };
+    lastRegistryDownloads = registryPayload?.downloads || [];
+    renderRegistry(
+      lastRegistryModels,
+      lastRegistryInfo,
+      lastRegistryDownloads,
+    );
     renderActiveApi(models.models);
     renderLiteWebUi(models.models);
     renderJobs(jobs.jobs);
@@ -1589,6 +1800,18 @@ $('log-errors-only').onchange = () => loadLog({ force: true });
 $('close-log').onclick = () => $('log-dialog').close();
 $('auto-log').onchange = startLogPolling;
 $('log-dialog').addEventListener('close', stopLogPolling);
+$('registry-refresh').onclick = async () => {
+  try {
+    await api('/api/v1/registry/refresh', { method: 'POST' });
+    await refresh();
+  } catch (error) {
+    showAlert(error.message);
+  }
+};
+$('registry-filter').onchange = () => {
+  const filter = $('registry-filter').value;
+  renderRegistry(lastRegistryModels, lastRegistryInfo, lastRegistryDownloads);
+};
 tokenInput.addEventListener('keydown', event => { if (event.key === 'Enter') $('connect').click(); });
 
 document.querySelectorAll('[data-demo]').forEach(button => {
