@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -73,6 +74,28 @@ def _artifact_reports(model_dir: Path, artifacts: dict[str, Any]) -> list[dict[s
     return reports
 
 
+def _mtp_supported(model_dir: Path) -> bool:
+    """Whether the package ships an MTP kernel.
+
+    Enabling speculative decoding on a package whose kernels manifest has no
+    MTP entry makes llama-server abort at load time ("has no kernel for mtp.t1"),
+    so the manager has to know before offering the toggle.
+    """
+
+    path = model_dir / "kernels" / "manifest.json"
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    kernels = data.get("kernels") or {}
+    names = kernels.keys() if isinstance(kernels, dict) else [
+        item.get("name") for item in kernels if isinstance(item, dict)
+    ]
+    return any("mtp" in str(name).lower() for name in names)
+
+
 def inspect_model_directory(
     model_root: Path,
     directory: Path,
@@ -141,6 +164,7 @@ def inspect_model_directory(
         "defaults": manifest.get("defaults", {}),
         "estimated_cmm_mb": manifest.get("estimated_cmm_mb"),
         "profiles": list(manifest.get("profiles", {}).keys()),
+        "mtp_supported": _mtp_supported(model_dir),
         "size_bytes": size_bytes,
         "file_count": file_count,
         "artifacts": artifact_reports,

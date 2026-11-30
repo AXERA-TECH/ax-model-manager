@@ -425,3 +425,15 @@ def test_restart_stops_and_starts_same_model(model_root: Path, tmp_path: Path) -
         client.post("/api/v1/models/fixture-model/stop", json={"timeout_seconds": 2})
         wait_for_state(client, starts[0]["job_id"], "stopped")
         wait_for_state(client, restart_job["job_id"], "stopped")
+
+
+def test_start_rejects_mtp_without_mtp_kernel(model_root: Path, tmp_path: Path) -> None:
+    with TestClient(create_app(control_settings(model_root, tmp_path))) as client:
+        response = client.post(
+            "/api/v1/models/fixture-model/start",
+            json={"profile": "default", "mtp": True},
+        )
+        assert response.status_code == 400
+        assert "MTP" in response.json()["detail"]["message"]
+        # No orphan job may be left behind.
+        assert client.get("/api/v1/models/fixture-model").json()["active_job"] is None

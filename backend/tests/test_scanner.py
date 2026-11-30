@@ -212,3 +212,25 @@ def test_scan_rejects_artifact_symlink_escape(model_root: Path, tmp_path: Path) 
     record = scan_models(model_root)[0]
     assert record["valid"] is False
     assert any("escapes model directory" in error for error in record["errors"])
+
+
+def test_mtp_support_detected_from_kernels_manifest(model_root: Path) -> None:
+    package = model_root / "fixture-model-AX8860-llama.cpp"
+    kernels = package / "kernels"
+    kernels.mkdir(exist_ok=True)
+
+    (kernels / "manifest.json").write_text(
+        json.dumps({"kernels": {"decode.group": {}, "prefill": {}}}),
+        encoding="utf-8",
+    )
+    assert scan_models(model_root)[0]["mtp_supported"] is False
+
+    (kernels / "manifest.json").write_text(
+        json.dumps({"kernels": {"decode.group": {}, "mtp.t1": {}}}),
+        encoding="utf-8",
+    )
+    assert scan_models(model_root)[0]["mtp_supported"] is True
+
+
+def test_mtp_support_false_without_kernels_manifest(model_root: Path) -> None:
+    assert scan_models(model_root)[0]["mtp_supported"] is False

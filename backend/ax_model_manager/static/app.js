@@ -11,6 +11,7 @@ let modelRows = [];
 let launchModel = null;
 let launchMode = 'start';
 let launchManifest = null;
+let launchMtpSupported = true;
 let currentDemoUrl = '';
 let currentConfig = {};
 let selectedApiModel = null;
@@ -1428,7 +1429,7 @@ function applyLaunchProfile(name) {
   $('ubatch').value = profile.ubatch ?? '';
   $('cache-ram').value = profile.cache_ram ?? '';
   $('ctxcp').value = profile.ctxcp ?? '';
-  $('mtp').checked = Boolean(profile.mtp);
+  $('mtp').checked = launchMtpSupported && Boolean(profile.mtp);
   $('metrics').checked = Boolean(profile.metrics);
   const sampling = profile.sampling || {};
   $('temperature').value = sampling.temperature ?? 0;
@@ -1454,6 +1455,14 @@ async function openLaunchDialog(model, mode = 'start') {
     launchModel = model;
     launchMode = mode;
     launchManifest = detail.manifest || {};
+    launchMtpSupported = detail.mtp_supported !== false;
+    const mtpInput = $('mtp');
+    mtpInput.disabled = !launchMtpSupported;
+    const mtpLabel = mtpInput.closest('label');
+    if (mtpLabel) {
+      mtpLabel.title = launchMtpSupported ? '' : '该模型的 kernels 不包含 MTP，无法开启';
+      mtpLabel.style.opacity = launchMtpSupported ? '' : '0.45';
+    }
     launchPreviewCommand = '';
     $('launch-preview-bar').classList.add('hidden');
     $('launch-preview-output').classList.add('hidden');

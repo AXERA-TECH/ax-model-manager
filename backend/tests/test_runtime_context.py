@@ -34,3 +34,13 @@ def test_runtime_context_reads_props() -> None:
 def test_runtime_context_handles_missing_port() -> None:
     assert runtime_context(None) is None
     assert runtime_context(1) is None
+
+
+def test_model_detail_exposes_active_context() -> None:
+    from ax_model_manager.app import job_payload
+    from ax_model_manager.jobs import Job
+
+    job = Job(id="j1", action="start", model_id="m", state="running", port=1)
+    payload = job_payload(job)
+    assert payload["port"] == 1
+    assert "context" in payload
