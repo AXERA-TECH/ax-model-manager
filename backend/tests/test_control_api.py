@@ -265,6 +265,8 @@ def test_start_and_stop_fake_model(model_root: Path, tmp_path: Path) -> None:
         assert job["port"]
         assert job["runtime_endpoint"]
         assert job["runtime_models"] == ["fixture-model"]
+        assert job["profile"] == "default"
+        assert job["mtp"] is False
 
         runtime = client.get(job["runtime_endpoint"] + "/health")
         assert runtime.json()["status"] == "ok"

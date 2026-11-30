@@ -30,6 +30,8 @@ class Job:
     runtime_endpoint: str | None = None
     exit_code: int | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
+    profile: str | None = None
+    mtp: bool | None = None
 
     def public(self) -> dict[str, Any]:
         return {
@@ -48,6 +50,8 @@ class Job:
             "log_path": self.log_path,
             "runtime_endpoint": self.runtime_endpoint,
             "exit_code": self.exit_code,
+            "profile": self.profile,
+            "mtp": self.mtp,
             "events": list(self.events),
         }
 

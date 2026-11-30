@@ -700,6 +700,7 @@ function renderModels(models, config = {}) {
       model.runtime_type === 'task' ? '一次性任务' : '',
       ...(model.profiles || []),
       active?.port && !stopping ? `:${active.port}` : '',
+      active?.mtp ? 'MTP' : '',
     ].filter(Boolean)) {
       const pill = document.createElement('span');
       pill.className = 'pill';
