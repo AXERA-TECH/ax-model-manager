@@ -224,6 +224,14 @@ def runtime_context(port: int | None, ttl: float = 5.0) -> int | None:
     return value
 
 
+def job_payload(job: Job) -> dict[str, Any]:
+    """Public job view plus the live context window of its runtime."""
+
+    payload = job.public()
+    payload["context"] = runtime_context(job.port)
+    return payload
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     selected = settings or load_settings()
     app = FastAPI(
@@ -345,9 +353,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             row["stopping"] = stopping
             if active:
                 row["state"] = active.state
-                job_payload = active.public()
-                job_payload["context"] = runtime_context(active.port)
-                row["active_job"] = job_payload
+                row["active_job"] = job_payload(active)
             else:
                 row["active_job"] = None
             rows.append(row)
@@ -408,7 +414,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if active:
             record["state"] = active.state
-            record["active_job"] = active.public()
+            record["active_job"] = job_payload(active)
         else:
             record["active_job"] = None
         record["recent_jobs"] = [
@@ -1394,14 +1400,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         launch = record["manifest"].get("launch") or {}
         default_port = launch.get("default_port")
+        profile_config = profiles[body.profile]
+        effective_mtp = body.mtp if body.mtp is not None else bool(profile_config.get("mtp"))
+        # Validate before creating the job so a rejected request does not leave
+        # an orphan "starting" job behind.
+        if effective_mtp and not record.get("mtp_supported", False):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "message": "this model's kernels do not include MTP",
+                    "hint": "disable MTP or use a package that ships an mtp kernel",
+                },
+            )
         port = allocate_port(
             request,
             body.port or default_port,
             allow_outside_range=bool(body.port is None and default_port),
         )
         job = request.app.state.jobs.create("start", model_id, "starting")
-        profile_config = profiles[body.profile]
-        effective_mtp = body.mtp if body.mtp is not None else bool(profile_config.get("mtp"))
         request.app.state.jobs.update(
             job, port=port, profile=body.profile, mtp=effective_mtp
         )
