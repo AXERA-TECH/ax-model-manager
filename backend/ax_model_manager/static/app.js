@@ -644,10 +644,12 @@ function renderRuntimeReconciliation(reconciliation = {}) {
 
 function modelIcon(model) {
   const caps = model.capabilities || [];
+  const name = `${model.name || ''} ${model.id || ''}`.toLowerCase();
   if (caps.includes('image_gen')) return { text: 'H3', cls: 'purple' };
   if (caps.includes('tts')) return { text: 'TTS', cls: 'orange' };
   if (caps.includes('audio')) return { text: 'ASR', cls: 'green' };
-  if (caps.includes('image')) return { text: 'OCR', cls: 'green' };
+  // Only dedicated OCR packages are OCR; a plain VLM (text + image) is still an LLM.
+  if (name.includes('ocr')) return { text: 'OCR', cls: 'green' };
   return { text: 'LLM', cls: 'blue' };
 }
 
