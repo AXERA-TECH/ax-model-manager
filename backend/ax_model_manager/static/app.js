@@ -245,8 +245,9 @@ function renderActiveApi(models) {
   const state = active.state || 'unknown';
 
   statePill.className = `pill ${stateClass(state)}`;
+  const mtpSuffix = active.mtp ? ' · MTP' : '';
   statePill.textContent = activeModels.length === 1
-    ? `${selected.name} · ${stateLabel(state)}`
+    ? `${selected.name} · ${stateLabel(state)}${mtpSuffix}`
     : `${activeModels.length} 个运行时`;
 
   const tabs = document.createElement('div');
@@ -304,6 +305,11 @@ function renderActiveApi(models) {
   const requestNode = document.createElement('pre');
   requestNode.textContent = curl;
 
+  const configNode = document.createElement('div');
+  configNode.className = 'message';
+  configNode.style.margin = '0';
+  configNode.textContent = `MTP ${active.mtp ? '开启' : '关闭'} · profile ${active.profile || 'default'}`;
+
   const actions = [
     copyButton(base, '复制 Base URL'),
     isImageGen ? copyButton(base, '复制 API 地址') : copyButton(`${base}/chat/completions`, '复制 Chat URL'),
@@ -321,6 +327,7 @@ function renderActiveApi(models) {
   const grid = document.createElement('div');
   grid.className = 'api-grid';
   grid.append(
+    apiBox('推理配置', configNode),
     apiBox(`Base URL · ${selected.name}`, baseUrlNode, actions),
     apiBox(`模型 ID · ${selected.name}`, modelNode, [copyButton(modelId, '复制模型 ID')]),
     apiBox(isImageGen ? `生图请求 · ${selected.name}` : `Chat 请求 · ${selected.name}`, requestNode, [copyButton(curl, '复制 curl')]),
@@ -350,8 +357,9 @@ function renderLiteWebUi(models) {
   const active = activeModel.active_job;
   const state = active.state || 'unknown';
   statePill.className = `pill ${stateClass(state)}`;
+  const mtpSuffix = active.mtp ? ' · MTP' : '';
   statePill.textContent = activeModels.length === 1
-    ? `${activeModel.name} · ${stateLabel(state)}`
+    ? `${activeModel.name} · ${stateLabel(state)}${mtpSuffix}`
     : `${activeModels.length} 个运行时 · 首个 ${activeModel.name}`;
 
   openLink.classList.remove('hidden');
