@@ -128,10 +128,11 @@ http://<board-ip>:18090/
 
 ## Web Admin UI
 
-界面为中文，分为五个标签：
+界面为中文，分为六个标签：
 
 - **概览**：设备状态、CPU / NPU 使用率、OS / CMM 内存、DDR 带宽、SoC 温度、快速验证入口、OpenAI 兼容 API。
 - **模型**：模型卡片、搜索、能力筛选、状态筛选（全部 / 已启动 / 已停止 / 可启动 / 异常）、详情、启动参数。
+- **仓库**：浏览内网 ModelZoo 的模型，区分已安装 / 有更新 / 未安装 / 仅本地，一键安装、增量更新、断点续传。
 - **验证**：LiteWebUI 嵌入、快速入口、接口地址。
 - **任务**：Jobs、终端风格日志、审计。
 - **设置**：模型根目录、Manager 端口、进程后端、Agent / BSP、主题。
@@ -154,6 +155,7 @@ http://<board-ip>:18090/
 - 模型目录扫描 10 秒缓存，「刷新」按钮强制重扫
 - OS / CMM / CPU / 网络 / NPU / DDR 带宽 / llama RSS 资源监控
 - 模型根目录可在 Web UI 的 Settings 中修改
+- 内网模型仓库：`registry_url` 指向 ModelZoo，按 `revision` 判断更新、按 `sha256` 增量下载、HTTP Range 断点续传、原子安装
 
 ---
 
@@ -162,6 +164,7 @@ http://<board-ip>:18090/
 - [用户指南](docs/USER_GUIDE.md)：模型包规范、安装、配置、API、打包回归、安全说明
 - [第三方 UI 对接](docs/third-party-ui-integration.md)：给上位机 / Web UI 团队的接入说明
 - [图像生成模型接入](docs/image-generation.md)：H3 Image / axdiffusion 的部署与 API 用法
+- [内网模型仓库](docs/REGISTRY.md)：ModelZoo 目录 / manifest / index 规范与板端接入方式
 - [Agent / Skills 指南](docs/skills.md)：项目结构、API 调用流程、开发守则
 - [AXERA tempmon](https://github.com/AXERA-TECH/tempmon)：板端只读监控 agent
 
@@ -169,7 +172,7 @@ http://<board-ip>:18090/
 
 ## 当前边界
 
-- 不负责模型下载或 Hugging Face 差异化更新。
+- 不做公网直连下载；HF / ModelScope 只在仓库服务器侧同步，板端只访问内网 ModelZoo。
 - 不代理 OpenAI 推理流量。
 - 资源 max 保存在 Manager 进程内，重启后重建。
 - llama-server 当前固定 `-np 1`，多请求在同一服务内排队。
