@@ -169,6 +169,8 @@ function liteWebUiUrl(activeModel) {
   url.searchParams.set('api', publicRuntimeOrigin(active.port));
   const modelId = active.runtime_models?.[0] || activeModel.id;
   if (modelId) url.searchParams.set('model', modelId);
+  const context = Number(active.context);
+  if (Number.isFinite(context) && context > 0) url.searchParams.set('ctx', String(context));
   return url.toString();
 }
 
@@ -802,10 +804,10 @@ function renderModels(models, config = {}) {
 
 const REGISTRY_STATUS = {
   installed: { label: '已安装', cls: 'running' },
-  outdated: { label: '有更新', cls: 'loading' },
+  outdated: { label: '有新版本', cls: 'loading' },
   not_installed: { label: '未安装', cls: '' },
-  untracked: { label: '已安装（未记录版本）', cls: 'running' },
-  local_only: { label: '仅本地', cls: 'failed' },
+  untracked: { label: '已安装 · 未核对版本', cls: 'running' },
+  local_only: { label: '仅本机 · 仓库没有', cls: 'failed' },
 };
 
 function registryStatus(status) {
@@ -896,15 +898,15 @@ function renderRegistry(models, registry, downloads) {
       message.classList.add('error');
       message.textContent = job.error;
     } else if (model.status === 'outdated') {
-      message.textContent = '仓库有新版本，可增量更新';
+      message.textContent = '仓库里有更新的版本，只下载变化的文件';
     } else if (model.status === 'not_installed') {
-      message.textContent = '点击安装从内网仓库下载';
+      message.textContent = '点「安装」从内网仓库下载';
     } else if (model.status === 'untracked') {
-      message.textContent = '本地已存在，但不是从仓库安装的';
+      message.textContent = '本机已有这个模型，但没和仓库比对过版本。点「检查更新」确认是不是最新';
     } else if (model.status === 'local_only') {
-      message.textContent = '仅存在于本机，仓库中没有';
+      message.textContent = '只有本机有，仓库里没有这个模型';
     } else {
-      message.textContent = '与仓库版本一致';
+      message.textContent = '和仓库里的版本一致';
     }
 
     card.append(title, id, metadata, message);
@@ -966,7 +968,7 @@ function renderRegistry(models, registry, downloads) {
       const install = document.createElement('button');
       install.className = 'small primary';
       install.textContent = model.status === 'outdated' ? '更新到最新'
-        : (model.status === 'untracked' ? '登记为仓库版本' : '安装');
+        : (model.status === 'untracked' ? '检查更新' : '安装');
       install.onclick = () => registryInstall(model.id);
       actions.append(install);
     }

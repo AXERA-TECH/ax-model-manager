@@ -194,6 +194,36 @@ def value_at_path(value: Any, path: tuple[str, ...]) -> float | None:
     return float(current)
 
 
+_runtime_context_cache: dict[int, tuple[float, int | None]] = {}
+
+
+def runtime_context(port: int | None, ttl: float = 5.0) -> int | None:
+    """Return the live ``n_ctx`` of a llama-server runtime, or None when unknown.
+
+    The manager only links to LiteWebUI; the UI needs the real context window
+    to size its client-side token budget. ``/props`` is the authoritative
+    source because it reflects the actual ``-c`` the server was started with.
+    """
+
+    if not port:
+        return None
+    now = time.monotonic()
+    cached = _runtime_context_cache.get(port)
+    if cached is not None and now - cached[0] < ttl:
+        return cached[1]
+    value: int | None = None
+    try:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{int(port)}/props", timeout=2
+        ) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        value = int((payload.get("default_generation_settings") or {}).get("n_ctx") or 0) or None
+    except (OSError, ValueError):
+        value = None
+    _runtime_context_cache[int(port)] = (now, value)
+    return value
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     selected = settings or load_settings()
     app = FastAPI(
@@ -315,7 +345,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             row["stopping"] = stopping
             if active:
                 row["state"] = active.state
-                row["active_job"] = active.public()
+                job_payload = active.public()
+                job_payload["context"] = runtime_context(active.port)
+                row["active_job"] = job_payload
             else:
                 row["active_job"] = None
             rows.append(row)

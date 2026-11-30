@@ -58,6 +58,7 @@ class DownloadJob:
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     files: list[FileProgress] = field(default_factory=list)
+    adopted: bool = False
 
     def public(self) -> dict[str, Any]:
         return {
@@ -233,6 +234,7 @@ class DownloadEngine:
 
         # Files already correct locally do not need downloading again.
         target = self.model_root / job.model_id
+        verified_in_target = 0
         for item in files:
             local = target / item.path
             if item.done or not local.is_file():
@@ -240,8 +242,13 @@ class DownloadEngine:
             if local.stat().st_size == item.size and sha256_file(local) == item.sha256:
                 item.done = True
                 item.downloaded = item.size
+                verified_in_target += 1
 
         pending = [item for item in files if not item.done]
+        # True when every file already matches the registry *in the target
+        # directory*: the install step can then just record the revision in
+        # place instead of moving directories around.
+        job.adopted = target.is_dir() and bool(files) and verified_in_target == len(files)
         needed = sum(max(0, item.size - item.downloaded) for item in pending)
         free = shutil.disk_usage(self.model_root).free
         if needed + DISK_MARGIN_BYTES > free:
@@ -364,6 +371,21 @@ class DownloadEngine:
         target = self.model_root / job.model_id
         staging = self._staging(job)
 
+        if job.adopted and target.is_dir():
+            # Everything already matches the registry: only record the revision.
+            self._write_marker(job, target)
+            self._cleanup_staging(job)
+            job.state = "done"
+            job.current_file = None
+            job.speed_bps = 0.0
+            job.eta_seconds = None
+            if self.on_installed is not None:
+                try:
+                    self.on_installed(job.model_id)
+                except Exception:  # noqa: BLE001
+                    pass
+            return
+
         # Files that are already correct in the target directory do not need
         # to be copied into staging; hard-link them so the rename is complete.
         for item in job.files:
@@ -400,6 +422,18 @@ class DownloadEngine:
                 if path.is_file():
                     path.chmod(0o755)
 
+        self._write_marker(job, target)
+
+        if backup is not None and backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        self._cleanup_staging(job)
+        if self.on_installed is not None:
+            try:
+                self.on_installed(job.model_id)
+            except Exception:  # noqa: BLE001 - UI refresh must not break the job
+                pass
+
+    def _write_marker(self, job: DownloadJob, target: Path) -> None:
         marker = {
             "schema_version": 1,
             "registry_id": "axera-internal",
@@ -414,15 +448,6 @@ class DownloadEngine:
         (target / ".registry.json").write_text(
             json.dumps(marker, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
-
-        if backup is not None and backup.exists():
-            shutil.rmtree(backup, ignore_errors=True)
-        self._cleanup_staging(job)
-        if self.on_installed is not None:
-            try:
-                self.on_installed(job.model_id)
-            except Exception:  # noqa: BLE001 - UI refresh must not break the job
-                pass
 
     def _cleanup_staging(self, job: DownloadJob) -> None:
         root = self.model_root / ".staging" / job.model_id

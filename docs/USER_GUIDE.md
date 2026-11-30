@@ -128,10 +128,13 @@ Web Admin UI 可以嵌入 Lite WebUI，用当前 running runtime 快速做一次
 OpenAI-compatible 聊天冒烟测试。Manager 只负责生成链接：
 
 ```text
-http://<board-ip>:18100/?api=http://<board-ip>:18080&model=<runtime-model-id>
+http://<board-ip>:18100/?api=http://<board-ip>:18080&model=<runtime-model-id>&ctx=<context>
 ```
 
-Lite WebUI 支持 `api` 和 `model` URL 参数，被打开后会自动选中该 endpoint 和模型。
+Lite WebUI 支持 `api`、`model` 和 `ctx` URL 参数，被打开后会自动选中该 endpoint 和模型，
+并把客户端上下文窗口同步成运行时的真实 `-c`（Manager 从 llama-server 的 `/props`
+读取 `n_ctx`）。这样在 Manager 里把上下文改成 32K / 256K 后，演示页不会还按 8K 计算，
+也就不会在 4K/8K 处误报上下文已满。
 Lite WebUI 是独立静态前端，Manager 不打包、不代理、不保存它的浏览器数据。如果
 未部署 Lite WebUI，请单独把它安装在：
 

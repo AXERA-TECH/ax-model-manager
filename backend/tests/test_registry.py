@@ -178,3 +178,31 @@ def test_download_engine_skips_unchanged_files(zoo: str, tmp_path: Path) -> None
     assert second.total_bytes == first.total_bytes
     # Every file is already correct on disk, so nothing is fetched again.
     assert all(item.done for item in second.files)
+
+
+def test_download_engine_adopts_untracked_package(zoo: str, tmp_path: Path) -> None:
+    """A manually copied package should be linked without re-downloading."""
+
+    settings = Settings(
+        model_root=tmp_path / "root",
+        data_dir=tmp_path / "data",
+        registry_enabled=True,
+        registry_url=zoo,
+    )
+    client = RegistryClient(settings)
+    engine = DownloadEngine(settings, client, tmp_path / "data")
+    first = engine.submit("demo")
+    _wait(first)
+    assert first.state == "done", first.error
+
+    # Simulate a package that was copied by hand: drop the revision marker.
+    marker = tmp_path / "root" / "demo" / ".registry.json"
+    marker.unlink()
+
+    job = engine.submit("demo")
+    _wait(job)
+    assert job.state == "done", job.error
+    assert job.adopted is True
+    assert marker.is_file()
+    # Nothing was staged: the package was linked in place.
+    assert not (tmp_path / "root" / ".staging" / "demo").exists()
