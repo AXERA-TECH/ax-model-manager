@@ -1400,7 +1400,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_outside_range=bool(body.port is None and default_port),
         )
         job = request.app.state.jobs.create("start", model_id, "starting")
-        request.app.state.jobs.update(job, port=port)
+        profile_config = profiles[body.profile]
+        effective_mtp = body.mtp if body.mtp is not None else bool(profile_config.get("mtp"))
+        request.app.state.jobs.update(
+            job, port=port, profile=body.profile, mtp=effective_mtp
+        )
         audit(
             request,
             "start_requested",
