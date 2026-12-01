@@ -183,7 +183,7 @@ http://<board-ip>:18090/
 
 ## 发布
 
-推送 `v*` tag（例如 `v0.4.0`）会触发 `.github/workflows/release.yml`：
+推送 `v*` tag（例如 `v0.5.0`）会触发 `.github/workflows/release.yml`：
 
 - 构建 aarch64 离线 wheelhouse（CPython 3.10–3.13）
 - 下载并打包 tempmon 2.3.0

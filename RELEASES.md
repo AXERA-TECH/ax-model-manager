@@ -1,5 +1,20 @@
 # Releases
 
+## 0.5.0 — 2026-12-01
+
+Internal model registry, LiteWebUI context sync and MTP visibility.
+
+- **内网模型仓库**：新增「仓库」Tab，可浏览内网 ModelZoo、按 revision 判断更新、
+  按 sha256 增量下载、HTTP Range 断点续传、校验后原子安装（协议见 `docs/REGISTRY.md`）
+- 新增 `registry.py` / `downloader.py`，以及 `/api/v1/registry/*`、`/api/v1/downloads/*` 接口
+- **LiteWebUI 上下文同步**：Manager 从 llama-server `/props` 读取真实 `n_ctx`，
+  通过 `?ctx=` 传给 LiteWebUI；修复演示页按 8K 计算、在 4K/8K 处误报上下文已满的问题
+- **MTP 状态可见**：模型卡片、API 面板、LiteWebUI 面板显示 MTP 是否开启与启动 profile
+- **MTP kernel 校验**：从 `kernels/manifest.json` 推导 `mtp_supported`；没有 MTP 算子的包
+  会禁用开关并在 API 层拒绝。此前这类包开 MTP 会让 llama-server 在加载时直接崩溃
+- 模型图标修正：仅名称含 OCR 的包显示 OCR，视觉语言模型显示 LLM
+- 模型列表与详情新增 `mtp_supported`，运行时 job 新增 `profile` / `mtp` / `context`
+
 ## 0.4.0 — 2026-11-26
 
 Chinese tabbed Web UI and DDR/resource monitoring release.

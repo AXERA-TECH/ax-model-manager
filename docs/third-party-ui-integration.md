@@ -1,6 +1,6 @@
 # AXERA Model Manager 第三方 UI 对接说明
 
-- 文档版本：0.3.1
+- 文档版本：0.5.0
 - 更新日期：2026-11-20
 - 适用对象：第三方上位机、桌面客户端、Web UI、测试台架开发团队
 - 板端组件：AXERA Model Manager + llama.cpp runtime + [tempmon](https://github.com/AXERA-TECH/tempmon)
@@ -198,7 +198,7 @@ curl "$MANAGER/health"
 ```json
 {
   "status": "ok",
-  "version": "0.3.1",
+  "version": "0.5.0",
   "mode": "control-enabled"
 }
 ```
