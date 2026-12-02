@@ -1,5 +1,17 @@
 # Releases
 
+## 0.6.1 — 2026-12-02
+
+Installer support for LiteWebUI.
+
+- `install.sh --with-litewebui` downloads the latest LiteWebUI release from
+  GitHub and serves it on :18100 via `litewebui.service`
+- `--with-litewubui=<version>` pins a version; `--litewebui-tarball <path>`
+  installs an offline bundle for boards without GitHub access
+- `--litewebui-dir` / `--litewebui-port` override the install path and port
+- README / USER_GUIDE document the new options
+
+
 ## 0.6.0 — 2026-12-02
 
 A256S branding and LiteWebUI build visibility.

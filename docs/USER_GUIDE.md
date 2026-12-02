@@ -343,6 +343,25 @@ AX_MODEL_MANAGER_PORT=18092 ./scripts/dev_server.sh
 
 `--no-token` 会写入空的 `auth_token`，API 和 Web UI 无需登录即可访问。仅建议在隔离或可信网络中使用。
 
+#### 同时安装 LiteWebUI
+
+LiteWebUI 是独立的静态前端，默认不随 Manager 安装。需要「验证」页的演示功能时：
+
+```bash
+# 从 GitHub Release 下载最新版
+./scripts/install.sh --model-root "<模型文件夹>" --with-litewubui
+
+# 指定版本
+./scripts/install.sh --model-root "<模型文件夹>" --with-litewubui=1.0.0
+
+# 离线安装（板子访问不了 GitHub 时）
+./scripts/install.sh --model-root "<模型文件夹>" \
+  --litewebui-tarball /path/to/lite-webui-1.0.0.tar.gz
+```
+
+安装到 `/opt/litewebui`，用 `litewebui.service` 在 `:18100` 提供服务。
+下载地址：<https://github.com/AXERA-TECH/lite_webui/releases>
+
 Release 包内置 aarch64 离线 wheelhouse（CPython 3.10–3.13）和 tempmon 2.3.0，
 安装时不需要外网；源码安装则需要 PyPI。不想安装内置 tempmon 时可以加 `--no-tempmon`。
 

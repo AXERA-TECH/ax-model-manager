@@ -13,6 +13,11 @@ MANAGER_PORT=18090
 TOKEN=""
 NO_TOKEN=0
 TEMPMON_INSTALL=1
+LITEWEBUI_INSTALL=0
+LITEWEBUI_VERSION="latest"
+LITEWEBUI_TARBALL=""
+LITEWEBUI_DIR="/opt/litewebui"
+LITEWEBUI_PORT=18100
 BACKUP_ROOT=""
 PREVIOUS_VERSION=""
 NO_SERVICE=0
@@ -30,6 +35,11 @@ Options:
   --token TOKEN        bearer token; generated when absent
   --no-token           disable bearer token auth (trusted networks only)
   --no-tempmon         do not install the bundled tempmon agent
+  --with-litewebui     install LiteWebUI from its GitHub release (latest)
+  --with-litewubui=V   install a specific LiteWebUI version
+  --litewebui-tarball P install LiteWebUI from a local tarball (offline)
+  --litewebui-dir PATH install directory (default: /opt/litewebui)
+  --litewebui-port N   static server port (default: 18100)
   --backup-root PATH   upgrade metadata only
   --previous-version V upgrade metadata only
   --no-service         install files but do not start service
@@ -47,6 +57,11 @@ while [[ $# -gt 0 ]]; do
     --token) TOKEN="${2:?missing value}"; shift 2 ;;
     --no-token) NO_TOKEN=1; shift ;;
     --no-tempmon) TEMPMON_INSTALL=0; shift ;;
+    --with-litewebui) LITEWEBUI_INSTALL=1; shift ;;
+    --with-litewubui=*) LITEWEBUI_INSTALL=1; LITEWEBUI_VERSION="${1#*=}"; shift ;;
+    --litewebui-tarball) LITEWEBUI_INSTALL=1; LITEWEBUI_TARBALL="${2:?missing value}"; shift 2 ;;
+    --litewebui-dir) LITEWEBUI_DIR="${2:?missing value}"; shift 2 ;;
+    --litewebui-port) LITEWEBUI_PORT="${2:?missing value}"; shift 2 ;;
     --backup-root) BACKUP_ROOT="${2:?missing value}"; shift 2 ;;
     --previous-version) PREVIOUS_VERSION="${2:?missing value}"; shift 2 ;;
     --no-service) NO_SERVICE=1; shift ;;
@@ -152,6 +167,71 @@ UNIT
   systemctl enable tempmon.service >/dev/null
   systemctl restart tempmon.service
   log "installed bundled tempmon at /usr/local/bin/tempmon"
+}
+
+install_litewebui() {
+  [[ ${LITEWEBUI_INSTALL} -eq 1 ]] || return 0
+  local tmp tarball version
+  tmp="$(mktemp -d)"
+  if [[ -n "${LITEWEBUI_TARBALL}" ]]; then
+    tarball="${LITEWEBUI_TARBALL}"
+    [[ -f "${tarball}" ]] || { rm -rf "${tmp}"; die "LiteWebUI tarball not found: ${tarball}"; }
+  else
+    version="${LITEWEBUI_VERSION}"
+    if [[ "${version}" == "latest" ]]; then
+      version="$(curl -fsSL --max-time 30 \
+        "https://api.github.com/repos/AXERA-TECH/lite_webui/releases/latest" \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))' \
+        2>/dev/null || true)"
+      [[ -n "${version}" ]] || {
+        rm -rf "${tmp}"
+        die "could not resolve the latest LiteWebUI release; use --with-litewebui=<version> or --litewebui-tarball"
+      }
+    fi
+    tarball="${tmp}/lite-webui-${version}.tar.gz"
+    log "downloading LiteWebUI ${version}"
+    curl -fsSL --retry 3 -o "${tarball}" \
+      "https://github.com/AXERA-TECH/lite_webui/releases/download/v${version}/lite-webui-${version}.tar.gz" \
+      || { rm -rf "${tmp}"; die "failed to download LiteWebUI ${version}; use --litewebui-tarball for offline install"; }
+    if curl -fsSL --retry 3 -o "${tarball}.sha256" \
+      "https://github.com/AXERA-TECH/lite_webui/releases/download/v${version}/lite-webui-${version}.tar.gz.sha256"; then
+      (cd "${tmp}" && sha256sum -c "$(basename "${tarball}").sha256" >/dev/null) \
+        || { rm -rf "${tmp}"; die "LiteWebUI checksum mismatch"; }
+    else
+      warn "LiteWebUI checksum unavailable; skipping verification"
+    fi
+  fi
+
+  mkdir -p "${LITEWEBUI_DIR}"
+  tar -xzf "${tarball}" -C "${LITEWEBUI_DIR}"
+  cat > /etc/systemd/system/litewebui.service <<UNIT
+[Unit]
+Description=AXERA Lite WebUI static server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -m http.server ${LITEWEBUI_PORT} --bind 0.0.0.0 --directory ${LITEWEBUI_DIR}
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable litewebui.service >/dev/null
+  systemctl restart litewebui.service
+  rm -rf "${tmp}"
+  for _ in $(seq 1 20); do
+    if curl -fsS "http://127.0.0.1:${LITEWEBUI_PORT}/" 2>/dev/null | grep -q "Lite WebUI"; then
+      log "LiteWebUI installed at ${LITEWEBUI_DIR}; serving on :${LITEWEBUI_PORT}"
+      return 0
+    fi
+    sleep 1
+  done
+  warn "LiteWebUI did not become ready on :${LITEWEBUI_PORT}"
 }
 
 STAGING="${PREFIX}.new"
@@ -341,6 +421,7 @@ systemctl restart "${ROTATE_TIMER_NAME}"
 for _ in $(seq 1 30); do
   if curl -fsS "http://127.0.0.1:${MANAGER_PORT}/health" >/dev/null 2>&1; then
     install_bundled_tempmon || warn "bundled tempmon installation failed"
+    install_litewebui || warn "LiteWebUI installation failed"
     log "installed ${VERSION} at ${PREFIX}; service is healthy"
     exit 0
   fi

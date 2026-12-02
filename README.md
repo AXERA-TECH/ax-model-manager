@@ -106,6 +106,17 @@ Release 包内置 **aarch64 离线 wheelhouse**（fastapi / uvicorn 等，CPytho
 
 如果不想安装内置 tempmon，可以加 `--no-tempmon`。
 
+LiteWebUI 是独立的前端项目，默认**不随 Manager 安装**。想一起装上：
+
+```bash
+./scripts/install.sh --model-root "<model-root>" --with-litewebui          # 最新 release
+./scripts/install.sh --model-root "<model-root>" --with-litewubui=1.0.0    # 指定版本
+./scripts/install.sh --model-root "<model-root>" \
+  --litewebui-tarball /path/to/lite-webui-1.0.0.tar.gz                     # 离线包
+```
+
+安装后静态服务在 `:18100`（可用 `--litewebui-port` 改），Manager 的「验证」页会自动嵌入。
+
 `--data-dir` 默认是 `/var/lib/axera-model-manager`，存放 job 日志、审计记录和用户
 manifest 覆盖文件；模型文件不放在这里。
 
