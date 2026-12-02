@@ -4,7 +4,7 @@
 
 ## 1. 项目定位
 
-AXERA Model Manager 是 **AX8860 / AX8860P 单板模型生命周期管理平面**。它负责：
+AXERA Model Manager 是 **A256S 单板模型生命周期管理平面**。它负责：
 
 ```text
 模型发现与校验

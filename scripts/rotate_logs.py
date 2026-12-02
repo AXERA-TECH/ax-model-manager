@@ -17,7 +17,7 @@ def rotate_directory(
 ) -> list[Path]:
     """Apply copytruncate-style rotation without requiring the logrotate binary.
 
-    AX8860 board images do not always include logrotate. Model runtimes keep
+    Board images do not always include logrotate. Model runtimes keep
     their file descriptors open, so rename-only rotation would continue writing
     to the old inode. Copy first, then truncate the active file.
     """

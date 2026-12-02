@@ -10,7 +10,7 @@ HF / ModelScope          （仅仓库服务器访问）
 内网 ModelZoo（nginx / axzoo，静态文件 + index.json + manifest.json）
         │ HTTP Range
         ▼
-AX8860 板子：ax-model-manager「仓库」Tab
+A256S 板子：ax-model-manager「仓库」Tab
 ```
 
 ## 目录规范

@@ -465,7 +465,7 @@ function renderDeviceResources(resources = {}) {
   if (!resources.available) {
     status.className = 'pill failed';
     status.textContent = '设备离线';
-    $('device-name').textContent = 'AX8860P 开发板';
+    $('device-name').textContent = 'A256S 开发板';
     $('device-sub').textContent = `${location.hostname} · 设备信息不可用`;
     setRing('cpu', 0, '—', 'CPU 使用率');
     setRing('npu-util', 0, '—', 'NPU 使用率');
@@ -507,7 +507,7 @@ function renderDeviceResources(resources = {}) {
   setRing('cmm', cmmTotal ? cmmUsed / cmmTotal * 100 : 0, cmmTotal ? (cmmUsed / 1024 / 1024).toFixed(1) : '—', cmmTotal ? `CMM / ${(cmmTotal / 1024 / 1024).toFixed(0)} GiB` : 'CMM 内存');
   setRing('ddr', Number.isFinite(ddrBw) ? ddrBw / 20 * 100 : 0, Number.isFinite(ddrBw) ? ddrBw.toFixed(2) : '—', 'DDR GB/s');
   setRing('npu', Number.isFinite(maxTemp) ? maxTemp / 85 * 100 : 0, Number.isFinite(maxTemp) ? `${maxTemp.toFixed(0)}°` : '—', 'SoC 温度');
-  $('device-name').textContent = 'AX8860P 开发板';
+  $('device-name').textContent = 'A256S 开发板';
   $('device-sub').textContent = `${location.hostname} · ${agent.bsp_version || 'BSP —'} · agent ${agent.version || '—'}`;
 
   // Only the most decision-relevant metrics are always visible. Detailed

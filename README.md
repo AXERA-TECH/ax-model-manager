@@ -3,7 +3,7 @@
 [![CI](https://github.com/AXERA-TECH/ax-model-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/AXERA-TECH/ax-model-manager/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**AXERA Model Manager** 是面向 AX8860 / AX8860P 单板的 llama.cpp 模型生命周期管理平台。
+**AXERA Model Manager** 是面向 A256S 单板的 llama.cpp 模型生命周期管理平台。
 它扫描板端模型包，校验 manifest 和 artifacts，维护结构化启动 Profile，通过 systemd
 transient unit 拉起 llama-server，并提供任务状态、日志、审计和板卡资源观测。
 
@@ -74,7 +74,7 @@ http://127.0.0.1:18090/
 前置条件：
 
 ```text
-AX8860 / AX8860P
+A256S
 Python 3.10–3.13
 systemd + curl
 模型包已放到模型根目录

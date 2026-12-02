@@ -299,7 +299,7 @@ AX_MODEL_MANAGER_PORT=18092 ./scripts/dev_server.sh
 
 ### 前置条件
 
-1. AX8860 / AX8860P 板卡可运行 Python 3.10–3.13。
+1. A256S 板卡可运行 Python 3.10–3.13。
 2. 使用 systemd，并安装 curl。
 3. 模型包已放在配置的模型根目录，例如 `<模型文件夹>`。
 4. tempmon agent 建议在板端 `8080` 端口运行。Release 包内置 tempmon 2.3.0，
