@@ -1,5 +1,16 @@
 # Releases
 
+## 0.6.0 — 2026-12-02
+
+A256S branding and LiteWebUI build visibility.
+
+- **A256S 产品名**：概览页眉、设备标题和「设备标识」卡片改用 A256S；
+  `chip_type` 原始值仍保留在 `/api/v1/resources`，不影响依赖它的工具
+- **LiteWebUI 版本检测**：新增 `GET /api/v1/litewebui`，探测 :18100 的构建并
+  报告是否具备「上下文自动探测」和「Copy 兼容 HTTP」；验证页直接显示结果，
+  版本偏旧时明确提示缺少哪一项
+- README / USER_GUIDE / skills 中的产品描述同步为 A256S，截图重新拍摄
+
 ## 0.5.0 — 2026-12-01
 
 Internal model registry, LiteWebUI context sync and MTP visibility.
