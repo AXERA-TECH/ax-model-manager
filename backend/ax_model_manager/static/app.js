@@ -335,6 +335,35 @@ function renderActiveApi(models) {
   );
   container.append(tabs, grid);
 }
+async function loadLiteWebUiStatus() {
+  const el = $('lite-webui-version');
+  if (!el) return;
+  try {
+    const status = await api('/api/v1/litewebui');
+    if (!status.installed) {
+      el.textContent = `LiteWebUI 未部署（${status.detail}）。部署到 :18100 后点「刷新」。`;
+      el.className = 'message demo-message error';
+      return;
+    }
+    const features = status.features || {};
+    const missing = Object.keys(features).filter(key => !features[key]);
+    if (missing.length) {
+      el.textContent = `LiteWebUI 版本偏旧（${status.bundle || '未知'}）：缺少 ${missing.join('、')}，建议重新部署最新版。`;
+      el.className = 'message demo-message error';
+      return;
+    }
+    const labels = [
+      features.context_detect ? '上下文自动探测' : '',
+      features.copy_fallback ? 'Copy 兼容 HTTP' : '',
+    ].filter(Boolean).join(' · ');
+    el.textContent = `LiteWebUI ${status.bundle || ''} · ${labels}`;
+    el.className = 'message demo-message';
+  } catch (error) {
+    el.textContent = `LiteWebUI 状态未知：${error.message}`;
+    el.className = 'message demo-message';
+  }
+}
+
 function renderLiteWebUi(models) {
   const frame = $('lite-webui-frame');
   const statePill = $('lite-webui-state');
@@ -1128,6 +1157,7 @@ async function refresh() {
     );
     renderActiveApi(models.models);
     renderLiteWebUi(models.models);
+    loadLiteWebUiStatus();
     renderJobs(jobs.jobs);
     renderAudit(audit.records);
   } catch (error) {

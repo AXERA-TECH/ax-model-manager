@@ -232,6 +232,64 @@ def job_payload(job: Job) -> dict[str, Any]:
     return payload
 
 
+LITEWEBUI_BASE = "http://127.0.0.1:18100"
+_LITEWEBUI_FEATURES = {
+    # Marker in the minified bundle -> user-facing capability. Property names
+    # and string literals survive minification, local function names do not.
+    "context_detect": "detectServerContext",
+    "copy_fallback": 'execCommand("copy")',
+}
+_litewebui_cache: dict[str, Any] = {"bundle": None, "expires_at": 0.0, "payload": None}
+
+
+def litewebui_status(base: str = LITEWEBUI_BASE) -> dict[str, Any]:
+    """Report whether the optional LiteWebUI frontend is deployed and current.
+
+    LiteWebUI is a separate static app (usually :18100) that the manager only
+    links to, so its version drifts independently. Older bundles neither
+    detect the runtime context window nor fall back for copy on plain HTTP,
+    which is why users see an 8K context and broken copy buttons.
+    """
+
+    now = time.monotonic()
+    cached = _litewebui_cache
+    if cached["payload"] is not None and now < cached["expires_at"]:
+        return cached["payload"]
+
+    status: dict[str, Any] = {
+        "installed": False,
+        "url": "http://<board-ip>:18100/",
+        "bundle": None,
+        "features": {name: False for name in _LITEWEBUI_FEATURES},
+        "detail": "not installed or not reachable on :18100",
+    }
+    try:
+        with urllib.request.urlopen(f"{base}/", timeout=3) as response:
+            html = response.read(65536).decode("utf-8", errors="replace")
+        match = re.search(r"assets/(index-[A-Za-z0-9_-]+\.js)", html)
+        bundle = match.group(1) if match else None
+        status.update({"installed": True, "bundle": bundle, "detail": "ok"})
+        if bundle:
+            with urllib.request.urlopen(
+                f"{base}/assets/{bundle}", timeout=10
+            ) as response:
+                script = response.read().decode("utf-8", errors="replace")
+            for name, marker in _LITEWEBUI_FEATURES.items():
+                status["features"][name] = marker in script
+            missing = [name for name, ok in status["features"].items() if not ok]
+            if missing:
+                status["detail"] = (
+                    "outdated build, missing: " + ", ".join(sorted(missing))
+                )
+    except (OSError, ValueError) as exc:
+        status["detail"] = f"probe failed: {exc}"
+
+    _litewebui_cache.update(
+        bundle=status["bundle"], expires_at=now + 30.0, payload=status
+    )
+    return status
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     selected = settings or load_settings()
     app = FastAPI(
@@ -1453,6 +1511,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return {"job": existing.public(), "existing": True}
         job = begin_start(request, record, body)
         return {"job": job.public(), "existing": False}
+
+    @app.get("/api/v1/litewebui", dependencies=[Depends(require_auth)])
+    async def litewebui() -> dict[str, Any]:
+        return litewebui_status()
 
     @app.get("/api/v1/registry", dependencies=[Depends(require_auth)])
     async def registry_info() -> dict[str, Any]:
