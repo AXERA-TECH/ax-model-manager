@@ -402,6 +402,14 @@ function renderLiteWebUi(models) {
   }
 }
 
+// Board agents report the silicon name (e.g. AX8860P_CHIP); the product is
+// marketed as A256S, so show the marketing name while the raw value stays in
+// the API for tooling that depends on it.
+function displayChipType(value) {
+  const text = String(value || '');
+  return /ax8860/i.test(text) ? 'A256S' : text;
+}
+
 function deviceCard(title, value, details = [], chips = [], className = '') {
   const card = document.createElement('article');
   card.className = `device-card ${className}`.trim();
@@ -560,7 +568,7 @@ function renderDeviceResources(resources = {}) {
   grid.append(
     deviceCard(
       '设备标识',
-      agent.chip_type || '—',
+      displayChipType(agent.chip_type) || '—',
       [
         agent.version ? `Agent ${agent.version}` : '',
         agent.bsp_version || '',
