@@ -1437,6 +1437,8 @@ function currentLaunchPayload() {
     ctxcp: $('ctxcp').value === '' ? null : Number($('ctxcp').value),
     mtp: $('mtp').checked,
     metrics: $('metrics').checked,
+    reasoning: $('reasoning').value || 'auto',
+    reasoning_effort: $('reasoning-effort').value || 'default',
     sampling: currentSamplingPayload(),
   };
 }
@@ -1469,6 +1471,8 @@ function applyLaunchProfile(name) {
   $('ctxcp').value = profile.ctxcp ?? '';
   $('mtp').checked = launchMtpSupported && Boolean(profile.mtp);
   $('metrics').checked = Boolean(profile.metrics);
+  $('reasoning').value = ['off', 'on', 'auto'].includes(profile.reasoning) ? profile.reasoning : 'auto';
+  $('reasoning-effort').value = profile.reasoning_effort || 'default';
   const sampling = profile.sampling || {};
   $('temperature').value = sampling.temperature ?? 0;
   $('top-k').value = sampling.top_k ?? 0;
@@ -1568,7 +1572,7 @@ async function saveLaunchProfile() {
   if (!launchModel) return;
   const profileName = $('profile').value || 'default';
   if (!(await confirmDialog(`保存当前选项到 Profile ${profileName}（${launchModel.id}）？`, { title: '保存 Profile' }))) return;
-  const payload = { ...currentLaunchPayload(), reasoning: 'off' };
+  const payload = { ...currentLaunchPayload() };
   try {
     await api(`/api/v1/models/${launchModel.id}/profiles/${profileName}`, {
       method: 'PUT',

@@ -56,6 +56,11 @@ class StartRequest(BaseModel):
     ctxcp: int | None = Field(default=None, ge=0, le=128)
     mtp: bool | None = None
     metrics: bool | None = None
+    reasoning: str | None = Field(default=None, pattern="^(off|on|auto)$")
+    reasoning_effort: str | None = Field(
+        default=None,
+        pattern="^(default|low|medium|xhigh)$",
+    )
     sampling: SamplingInput | None = None
 
 
@@ -91,7 +96,11 @@ class ProfileInput(BaseModel):
     ctxcp: int | None = Field(default=None, ge=0, le=128)
     mtp: bool | None = None
     metrics: bool | None = None
-    reasoning: str | None = Field(default=None, pattern="^(off|low|medium|high)$")
+    reasoning: str | None = Field(default=None, pattern="^(off|on|auto)$")
+    reasoning_effort: str | None = Field(
+        default=None,
+        pattern="^(default|low|medium|xhigh)$",
+    )
     image_max_tokens: int | None = Field(default=None, ge=0, le=100_000)
     port: int | None = Field(default=None, ge=1, le=65_535)
     startup_timeout_seconds: int | None = Field(default=None, ge=1, le=86_400)
@@ -1225,6 +1234,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         if not is_voxcpm2 and not is_asr_server and "reasoning" in profile:
             argv.extend(["--reasoning", profile["reasoning"]])
+        if (
+            not is_voxcpm2
+            and not is_asr_server
+            and profile.get("reasoning_effort") not in (None, "default")
+        ):
+            argv.extend(["--reasoning-effort", str(profile["reasoning_effort"])])
         if not is_voxcpm2 and not is_asr_server and "mtp" in profile:
             if profile["mtp"]:
                 argv.extend([

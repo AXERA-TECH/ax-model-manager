@@ -1,5 +1,6 @@
 import json
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -437,3 +438,35 @@ def test_start_rejects_mtp_without_mtp_kernel(model_root: Path, tmp_path: Path) 
         assert "MTP" in response.json()["detail"]["message"]
         # No orphan job may be left behind.
         assert client.get("/api/v1/models/fixture-model").json()["active_job"] is None
+
+
+def test_launch_passes_reasoning_and_effort(model_root: Path, tmp_path: Path) -> None:
+    # preview builds the real argv, so use the systemd backend (fake-subprocess
+    # rewrites argv into the stub command and would hide the reasoning flags)
+    settings = replace(control_settings(model_root, tmp_path), process_backend="systemd")
+    with TestClient(create_app(settings)) as client:
+        response = client.post(
+            "/api/v1/models/fixture-model/preview",
+            json={
+                "profile": "default",
+                "reasoning": "on",
+                "reasoning_effort": "medium",
+            },
+        )
+        assert response.status_code == 200
+        argv = response.json()["argv"]
+        assert "--reasoning" in argv
+        assert argv[argv.index("--reasoning") + 1] == "on"
+        assert "--reasoning-effort" in argv
+        assert argv[argv.index("--reasoning-effort") + 1] == "medium"
+
+
+def test_launch_omits_reasoning_effort_when_default(model_root: Path, tmp_path: Path) -> None:
+    settings = replace(control_settings(model_root, tmp_path), process_backend="systemd")
+    with TestClient(create_app(settings)) as client:
+        response = client.post(
+            "/api/v1/models/fixture-model/preview",
+            json={"profile": "default", "reasoning_effort": "default"},
+        )
+        assert response.status_code == 200
+        assert "--reasoning-effort" not in response.json()["argv"]

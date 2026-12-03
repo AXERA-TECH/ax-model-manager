@@ -334,6 +334,21 @@
         <label data-llama-only>Ctxcp<input id="ctxcp" type="number" min="0" max="128" value="0"></label>
         <label class="checkbox" data-llama-only><input id="mtp" type="checkbox"> MTP</label>
         <label class="checkbox" data-llama-only><input id="metrics" type="checkbox"> 启用 /metrics</label>
+        <label data-llama-only>思考模式
+          <select id="reasoning" aria-label="Reasoning mode">
+            <option value="auto" selected>自动 (auto)</option>
+            <option value="on">开启 (on)</option>
+            <option value="off">关闭 (off)</option>
+          </select>
+        </label>
+        <label data-llama-only>思考强度
+          <select id="reasoning-effort" aria-label="Reasoning effort">
+            <option value="default" selected>默认 (default)</option>
+            <option value="low">低 (low)</option>
+            <option value="medium">中 (medium)</option>
+            <option value="xhigh">极高 (xhigh)</option>
+          </select>
+        </label>
       </div>
       <p id="launch-task-message" class="message hidden">
         该模型包是一次性 TTS 任务，需要在请求时提供文本和输出文件，

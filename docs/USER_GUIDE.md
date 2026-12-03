@@ -84,8 +84,11 @@ Chat / Vision / OCR / ASR / TTS clients
 
 - Profile 保存、删除、复制、重置、Diff。
 - 启动前可预览实际 llama-server 命令。
-- 支持 context、batch、ubatch、cache RAM、ctxcp、MTP、reasoning、端口、
+- 支持 context、batch、ubatch、cache RAM、ctxcp、MTP、reasoning
+  （off/on/auto）、reasoning_effort（default/low/medium/xhigh）、端口、
   image token 上限、采样参数、线程、HTTP 线程和安全白名单环境变量。
+- `reasoning_effort` 只有 chat template 支持时才生效（Qwen3.8 支持
+  low/medium/xhigh；Qwen3.5/3.6 会忽略），其他值会在校验阶段拒绝。
 - 支持为 llama-server 追加 `--metrics`，暴露 Prometheus 累计指标。
 - 常用 context 档位：4K / 8K / 16K / 32K / 64K / 128K / 256K。
 
@@ -209,6 +212,7 @@ http://<board-ip>:18100/
       "mtp": false,
       "metrics": false,
       "reasoning": "off",
+      "reasoning_effort": "default",
       "sampling": {
         "temperature": 0
       }

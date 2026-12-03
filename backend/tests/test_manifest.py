@@ -313,3 +313,44 @@ def test_validate_manifest_rejects_invalid_defaults(tmp_path: Path) -> None:
     assert "defaults.speculative has unknown keys: unknown" in result.errors
     assert "defaults has unknown keys: unknown" in result.errors
     assert "profiles.default.metrics must be boolean" in result.errors
+
+
+def test_reasoning_profile_accepts_tristate_and_effort(tmp_path: Path) -> None:
+    from ax_model_manager.manifest import validate_manifest
+
+    base = {
+        "schema_version": 1,
+        "id": "fixture-model",
+        "name": "Fixture",
+        "version": "1",
+        "engine": "llama-server",
+        "artifacts": {
+            "binary": "bin/llama-server",
+            "model": "fixture.gguf",
+        },
+        "capabilities": ["text"],
+        "max_context": 32768,
+        "profiles": {},
+    }
+
+    base["profiles"] = {
+        "default": {"context": 32768, "reasoning": "on", "reasoning_effort": "xhigh"},
+    }
+    ok = validate_manifest(base, tmp_path)
+    assert ok.valid, ok.errors
+
+    base["profiles"] = {"default": {"reasoning": "low"}}
+    bad = validate_manifest(base, tmp_path)
+    assert not bad.valid
+    assert any("reasoning must be off, on, or auto" in item for item in bad.errors)
+
+    base["profiles"] = {"default": {"reasoning": "on", "reasoning_effort": "extreme"}}
+    bad = validate_manifest(base, tmp_path)
+    assert not bad.valid
+    assert any("reasoning_effort" in item for item in bad.errors)
+
+    # Qwen3.8's template only accepts low/medium/xhigh and raises on anything else.
+    base["profiles"] = {"default": {"reasoning": "on", "reasoning_effort": "high"}}
+    bad = validate_manifest(base, tmp_path)
+    assert not bad.valid
+    assert any("reasoning_effort" in item for item in bad.errors)

@@ -18,9 +18,14 @@ ARTIFACT_KINDS = {
 }
 PROFILE_KEYS = {
     "context", "batch", "ubatch", "cache_ram", "ctxcp", "mtp", "reasoning",
+    "reasoning_effort",
     "image_max_tokens", "port", "startup_timeout_seconds", "sampling", "metrics",
     "threads", "http_threads", "env",
 }
+# --reasoning is a tri-state switch; the effort level is a separate llama.cpp flag.
+# Qwen3.8's template only accepts low/medium/xhigh and raises on anything else.
+REASONING_MODES = {"off", "on", "auto"}
+REASONING_EFFORT_LEVELS = {"default", "low", "medium", "xhigh"}
 SUPPORTED_PROFILE_ENV = {
     "MALLOC_ARENA_MAX",
     "MALLOC_MMAP_THRESHOLD_",
@@ -190,10 +195,19 @@ def _validate_profiles(profiles: Any) -> tuple[dict[str, Any], list[str], list[s
             clean["metrics"] = profile["metrics"]
 
         if "reasoning" in profile:
-            if profile["reasoning"] not in {"off", "low", "medium", "high"}:
-                errors.append(f"profiles.{name}.reasoning must be off, low, medium, or high")
+            if profile["reasoning"] not in REASONING_MODES:
+                errors.append(f"profiles.{name}.reasoning must be off, on, or auto")
             else:
                 clean["reasoning"] = profile["reasoning"]
+
+        if "reasoning_effort" in profile:
+            if profile["reasoning_effort"] not in REASONING_EFFORT_LEVELS:
+                errors.append(
+                    f"profiles.{name}.reasoning_effort must be one of: "
+                    f"{', '.join(sorted(REASONING_EFFORT_LEVELS))}"
+                )
+            else:
+                clean["reasoning_effort"] = profile["reasoning_effort"]
 
         if "env" in profile:
             environment = profile["env"]
