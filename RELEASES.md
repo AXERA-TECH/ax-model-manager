@@ -1,5 +1,19 @@
 # Releases
 
+## 0.7.0 — 2026-12-03
+
+Reasoning mode, reasoning effort and an MTP selector.
+
+- **思考模式**：启动对话框与 Profile 支持 `reasoning`（off/on/auto），默认 off；
+  未显式配置时自动追加 `--reasoning off`，与产品默认保持一致
+- **思考强度**：新增 `reasoning_effort`（default/low/medium/xhigh）。Qwen3.8-27B
+  的 chat template 支持 low/medium/xhigh，其他值会被模板拒绝
+- **MTP 下拉框**：启动对话框的 MTP 由 checkbox 改为「开启 / 关闭」下拉框，
+  kernels 不含 MTP 算子时禁用并提示
+- 修复 `reasoning` 校验：此前接受 low/medium/high，但 llama-server 的
+  `--reasoning` 只接受 off/on/auto，写 low 会导致模型启动失败；保存 Profile
+  也不再强制把思考模式刷成 off
+
 ## 0.6.1 — 2026-12-02
 
 Installer support for LiteWebUI.
