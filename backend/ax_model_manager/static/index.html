@@ -332,13 +332,18 @@
         <label data-llama-only>微批大小<input id="ubatch" type="number" min="1" step="256" value="4096"></label>
         <label data-llama-only>Cache RAM (MiB)<input id="cache-ram" type="number" min="0" step="256" value="0"></label>
         <label data-llama-only>Ctxcp<input id="ctxcp" type="number" min="0" max="128" value="0"></label>
-        <label class="checkbox" data-llama-only><input id="mtp" type="checkbox"> MTP</label>
+        <label data-llama-only>MTP
+          <select id="mtp" aria-label="MTP">
+            <option value="off" selected>关闭 (off)</option>
+            <option value="on">开启 (on)</option>
+          </select>
+        </label>
         <label class="checkbox" data-llama-only><input id="metrics" type="checkbox"> 启用 /metrics</label>
         <label data-llama-only>思考模式
           <select id="reasoning" aria-label="Reasoning mode">
-            <option value="auto" selected>自动 (auto)</option>
+            <option value="off" selected>关闭 (off)</option>
             <option value="on">开启 (on)</option>
-            <option value="off">关闭 (off)</option>
+            <option value="auto">自动 (auto)</option>
           </select>
         </label>
         <label data-llama-only>思考强度

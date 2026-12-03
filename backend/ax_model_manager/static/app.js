@@ -1435,9 +1435,9 @@ function currentLaunchPayload() {
     ubatch: $('ubatch').value === '' ? null : Number($('ubatch').value),
     cache_ram: $('cache-ram').value === '' ? null : Number($('cache-ram').value),
     ctxcp: $('ctxcp').value === '' ? null : Number($('ctxcp').value),
-    mtp: $('mtp').checked,
+    mtp: $('mtp').value === 'on',
     metrics: $('metrics').checked,
-    reasoning: $('reasoning').value || 'auto',
+    reasoning: $('reasoning').value || 'off',
     reasoning_effort: $('reasoning-effort').value || 'default',
     sampling: currentSamplingPayload(),
   };
@@ -1469,9 +1469,9 @@ function applyLaunchProfile(name) {
   $('ubatch').value = profile.ubatch ?? '';
   $('cache-ram').value = profile.cache_ram ?? '';
   $('ctxcp').value = profile.ctxcp ?? '';
-  $('mtp').checked = launchMtpSupported && Boolean(profile.mtp);
+  $('mtp').value = launchMtpSupported && Boolean(profile.mtp) ? 'on' : 'off';
   $('metrics').checked = Boolean(profile.metrics);
-  $('reasoning').value = ['off', 'on', 'auto'].includes(profile.reasoning) ? profile.reasoning : 'auto';
+  $('reasoning').value = ['off', 'on', 'auto'].includes(profile.reasoning) ? profile.reasoning : 'off';
   $('reasoning-effort').value = profile.reasoning_effort || 'default';
   const sampling = profile.sampling || {};
   $('temperature').value = sampling.temperature ?? 0;

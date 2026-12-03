@@ -87,6 +87,7 @@ Chat / Vision / OCR / ASR / TTS clients
 - 支持 context、batch、ubatch、cache RAM、ctxcp、MTP、reasoning
   （off/on/auto）、reasoning_effort（default/low/medium/xhigh）、端口、
   image token 上限、采样参数、线程、HTTP 线程和安全白名单环境变量。
+- `reasoning` 默认是 `off`：Profile 未显式配置时也会追加 `--reasoning off`。
 - `reasoning_effort` 只有 chat template 支持时才生效（Qwen3.8 支持
   low/medium/xhigh；Qwen3.5/3.6 会忽略），其他值会在校验阶段拒绝。
 - 支持为 llama-server 追加 `--metrics`，暴露 Prometheus 累计指标。

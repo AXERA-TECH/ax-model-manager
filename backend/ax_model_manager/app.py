@@ -1232,8 +1232,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if template is not None:
                 argv.extend(["--chat-template-file", str(template), "--jinja"])
 
-        if not is_voxcpm2 and not is_asr_server and "reasoning" in profile:
-            argv.extend(["--reasoning", profile["reasoning"]])
+        if not is_voxcpm2 and not is_asr_server:
+            # Product default: thinking is off unless a profile/start request
+            # explicitly asks for on/auto.
+            argv.extend(["--reasoning", str(profile.get("reasoning") or "off")])
         if (
             not is_voxcpm2
             and not is_asr_server

@@ -248,3 +248,32 @@ def test_voxcpm2_preview_uses_acoustic_model_and_malloc_environment(
         assert "--jinja" not in argv
         assert payload["env"]["MALLOC_ARENA_MAX"] == "2"
         assert payload["env"]["MALLOC_TRIM_THRESHOLD_"] == "131072"
+
+
+def test_llama_preview_defaults_reasoning_to_off(
+    model_root: Path,
+    tmp_path: Path,
+) -> None:
+    from conftest import write_model_package
+
+    package = write_model_package(model_root / "no-reasoning-model", manifest={
+        "schema_version": 1,
+        "id": "no-reasoning-model",
+        "name": "No Reasoning",
+        "version": "1",
+        "engine": "llama-server",
+        "artifacts": {
+            "binary": "bin/llama-server",
+            "model": "fixture.gguf",
+        },
+        "capabilities": ["text"],
+        "runtime_type": "service",
+        "max_context": 4096,
+        "profiles": {"default": {"context": 4096}},
+    })
+
+    with make_client(model_root, tmp_path) as client:
+        response = client.post("/api/v1/models/no-reasoning-model/preview", json={})
+        assert response.status_code == 200
+        argv = response.json()["argv"]
+        assert argv[argv.index("--reasoning") + 1] == "off"
