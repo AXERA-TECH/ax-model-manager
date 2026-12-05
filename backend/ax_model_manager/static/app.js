@@ -170,8 +170,16 @@ function liteWebUiUrl(activeModel) {
   url.searchParams.set('api', publicRuntimeOrigin(active.port));
   const modelId = active.runtime_models?.[0] || activeModel.id;
   if (modelId) url.searchParams.set('model', modelId);
+  if (activeModel.name) url.searchParams.set('modelName', activeModel.name);
   const context = Number(active.context);
   if (Number.isFinite(context) && context > 0) url.searchParams.set('ctx', String(context));
+  if (active.mtp !== undefined && active.mtp !== null) {
+    url.searchParams.set('mtp', active.mtp ? '1' : '0');
+  }
+  // LiteWebUI is on a different origin than the Manager; use the read-only
+  // CORS-enabled snapshot so the chat status strip can display live data.
+  const managerPort = Number(location.port) || 18090;
+  url.searchParams.set('metrics', `${publicRuntimeOrigin(managerPort)}/api/v1/resources/public`);
   return url.toString();
 }
 

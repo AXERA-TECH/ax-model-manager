@@ -277,3 +277,13 @@ def test_llama_preview_defaults_reasoning_to_off(
         assert response.status_code == 200
         argv = response.json()["argv"]
         assert argv[argv.index("--reasoning") + 1] == "off"
+
+
+def test_public_resources_endpoint(model_root: Path, tmp_path: Path) -> None:
+    with make_client(model_root, tmp_path) as client:
+        response = client.get("/api/v1/resources/public")
+        assert response.status_code == 200
+        assert response.headers.get("access-control-allow-origin") == "*"
+        body = response.json()
+        assert isinstance(body.get("boards"), list) and body["boards"]
+        assert "data" in body["boards"][0]

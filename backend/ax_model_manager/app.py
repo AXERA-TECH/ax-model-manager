@@ -15,7 +15,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from . import __version__
@@ -1794,6 +1794,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/resources", dependencies=[Depends(require_auth)])
     async def resources(request: Request) -> dict[str, Any]:
         return sample_resources(request)
+
+    @app.get("/api/v1/resources/public", include_in_schema=False)
+    async def public_resources(request: Request) -> JSONResponse:
+        """CORS-enabled read-only snapshot for the embedded LiteWebUI status strip."""
+        current = sample_resources(request)["current"]
+        cpu = current.get("cpu") if isinstance(current.get("cpu"), dict) else {}
+        temp = current.get("npu_max_temp_c")
+        payload = {
+            "boards": [{
+                "ip": request.url.hostname,
+                "ok": True,
+                "age_ms": 0,
+                "data": {
+                    "load": current.get("load"),
+                    "cpu_cores": cpu.get("cores"),
+                    "cpu_percent": current.get("cpu_percent"),
+                    "mem": current.get("os_memory"),
+                    "cmm": current.get("cmm"),
+                    "ddr": current.get("ddr"),
+                    "npu": current.get("npu"),
+                    "zones": [{"c": temp}] if isinstance(temp, (int, float)) else [],
+                },
+            }],
+        }
+        return JSONResponse(payload, headers={"Access-Control-Allow-Origin": "*"})
 
     @app.post("/api/v1/resources/max/reset", dependencies=[Depends(require_auth)])
     async def reset_resource_maxima(request: Request) -> dict[str, Any]:
