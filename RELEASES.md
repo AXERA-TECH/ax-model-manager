@@ -1,5 +1,16 @@
 # Releases
 
+## 0.8.0 — 2026-12-05
+
+Live status strip feed for LiteWebUI.
+
+- **资源快照**：新增 `GET /api/v1/resources/public`，只读、带 CORS 头的
+  aggregator 格式快照，供 LiteWebUI 的 chat 状态条读取 CPU / NPU / CMM / OS /
+  SoC 温度 / DDR 带宽
+- **验证页集成**：`liteWebUiUrl()` 自动带上 `metrics`、`modelName`、`mtp`，
+  内嵌 LiteWebUI 开箱即用，无需手动配置 Device Metrics
+- 配合 LiteWebUI 1.2.0 的常驻状态条使用（支持会话峰值保留和折叠）
+
 ## 0.7.0 — 2026-12-03
 
 Reasoning mode, reasoning effort and an MTP selector.
