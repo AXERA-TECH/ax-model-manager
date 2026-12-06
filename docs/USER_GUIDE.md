@@ -68,6 +68,16 @@ Chat / Vision / OCR / ASR / TTS clients
 | llama-server | 18080-18089 | 推理端口池，可同时运行多个不同模型 |
 | Model Manager | 18090 | 管理 API、Web Admin UI、OpenAPI 文档 |
 
+## 相关资源
+
+| 资源 | 地址 | 说明 |
+|---|---|---|
+| HuggingFace 模型集合 | <https://huggingface.co/collections/AXERA-TECH/ax8860-llamacpp> | AX8860 llama.cpp 模型集合，包含 LLM、视觉、OCR、ASR、TTS、生图、视频等；获取最新模型/权重 |
+| ax-model-manager 源码 | <https://github.com/AXERA-TECH/ax-model-manager> | 项目源码、Release 安装包和更新说明；获取最新程序版本 |
+
+模型下载后放到模型根目录的一级文件夹中；程序更新前先停止运行中的模型，并备份
+`/etc/axera/model-manager/config.json`。
+
 ## 主要功能
 
 ### 模型发现与校验
