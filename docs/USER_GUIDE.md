@@ -84,6 +84,10 @@ Chat / Vision / OCR / ASR / TTS clients
 
 - 扫描 model root 下的一级模型目录。
 - 识别 `llama-server`、`llama-tts`、`llama-mtmd-cli`、`llama-cli`。
+- 识别 `axdiffusion-server`（H3 Image / H3 Video / Ref2V）：模型包带
+  `axdiffusion.json` 与 `bin/axdiffusion-server` 时，自动推断启动模板、
+  `/health`、`openai-images` / `openai-videos` 接口和默认端口，不需要
+  `model.json`（0.8.1+）。
 - 读取并校验 `model.json`。
 - 对没有 `model.json` 的包生成 inferred draft，用户确认后保存为 user manifest。
 - 校验 binary、GGUF、mmproj、acoustic、chat template、kernels。

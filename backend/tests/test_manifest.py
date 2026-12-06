@@ -100,6 +100,38 @@ def test_validate_manifest_accepts_api_metadata_and_default_port(tmp_path: Path)
     assert "/v1/images/generations" in result.manifest["api"]["endpoints"]
 
 
+def test_infer_axdiffusion_image_manifest(tmp_path: Path) -> None:
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "axdiffusion-server").write_text("#!/bin/sh\n")
+    (tmp_path / "axdiffusion.json").write_text(json.dumps({
+        "arch": "minimax-h3-image",
+        "tasks": ["txt2img", "edit"],
+    }), encoding="utf-8")
+
+    manifest = infer_manifest(tmp_path)
+
+    assert manifest["id"] == "minimax-h3-image"
+    assert manifest["engine"] == "axdiffusion-server"
+    assert manifest["artifacts"] == {"binary": "bin/axdiffusion-server", "model": "axdiffusion.json"}
+    assert manifest["launch"]["default_port"] == 18500
+    assert manifest["api"]["type"] == "openai-images"
+
+
+def test_infer_axdiffusion_ref2v_manifest(tmp_path: Path) -> None:
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "axdiffusion-server").write_text("#!/bin/sh\n")
+    (tmp_path / "axdiffusion.json").write_text(json.dumps({
+        "arch": "minimax-h3-video",
+        "tasks": ["ref2video"],
+    }), encoding="utf-8")
+
+    manifest = infer_manifest(tmp_path)
+
+    assert manifest["id"] == "minimax-h3-ref2v"
+    assert manifest["launch"]["default_port"] == 18502
+    assert manifest["api"]["type"] == "openai-videos"
+
+
 def test_validate_manifest_rejects_bad_api_endpoints(tmp_path: Path) -> None:
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "axdiffusion-server").write_text("#!/bin/sh\n")

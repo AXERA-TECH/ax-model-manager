@@ -111,6 +111,7 @@ def inspect_model_directory(
     warnings: list[str] = []
     source = "draft"
     manifest: dict[str, Any] = {}
+    inferred_axdiffusion = False
 
     package_manifest = override_manifest or directory / "model.json"
     if package_manifest.is_file():
@@ -123,7 +124,11 @@ def inspect_model_directory(
             manifest = infer_manifest(model_dir)
     else:
         manifest = infer_manifest(model_dir)
-        warnings.append("model.json is missing; a draft manifest was inferred")
+        inferred_axdiffusion = manifest.get("engine") == "axdiffusion-server"
+        if inferred_axdiffusion:
+            warnings.append("model.json is missing; inferred from axdiffusion.json")
+        else:
+            warnings.append("model.json is missing; a draft manifest was inferred")
 
     result: ManifestResult = validate_manifest(manifest, model_dir)
     errors.extend(result.errors)
@@ -141,7 +146,10 @@ def inspect_model_directory(
     model_id = manifest.get("id") or raw_relative_dir
     valid = not errors
     runtime_type = str(manifest.get("runtime_type", "service"))
-    ready_to_start = valid and source != "draft" and runtime_type != "task"
+    # axdiffusion packages carry an authoritative descriptor (axdiffusion.json);
+    # the inferred template is deterministic and safe to start without a manual
+    # manifest review. Other draft manifests still require confirmation.
+    ready_to_start = valid and (source != "draft" or inferred_axdiffusion) and runtime_type != "task"
 
     return {
         "id": model_id,
@@ -152,7 +160,7 @@ def inspect_model_directory(
         "relative_directory": raw_relative_dir,
         "manifest_source": source,
         "manifest_valid": result.valid,
-        "manifest_review_required": source not in {"package", "user"},
+        "manifest_review_required": source not in {"package", "user"} and not inferred_axdiffusion,
         "ready_to_start": ready_to_start,
         "valid": valid,
         "errors": sorted(set(errors)),

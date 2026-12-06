@@ -544,6 +544,11 @@ def infer_manifest(model_dir: Path) -> dict[str, Any]:
     def safe_relative(path: Path) -> str:
         return path.relative_to(model_dir).as_posix()
 
+    # Non-llama runtimes (axdiffusion-server) carry their own descriptor. Infer
+    # a complete launch template from it instead of falling back to llama-server.
+    if (model_dir / "axdiffusion.json").is_file():
+        return _infer_axdiffusion_manifest(model_dir)
+
     binaries = sorted(
         item for item in (model_dir / "bin").glob("llama-*")
         if item.is_file()
@@ -702,4 +707,82 @@ def infer_manifest(model_dir: Path) -> dict[str, Any]:
         "max_context": max_context,
         "estimated_cmm_mb": estimated_cmm_mb,
         "profiles": {"default": default_profile},
+    }
+
+
+def _infer_axdiffusion_manifest(model_dir: Path) -> dict[str, Any]:
+    """Infer a Manager manifest from an axdiffusion-server model package.
+
+    H3 image/video packages ship ``axdiffusion.json`` and ``bin/axdiffusion-server``
+    but no ``model.json``. Without this inference the scanner would fall back to
+    the generic llama-server template and report a missing ``bin/llama-server``.
+    """
+
+    descriptor: dict[str, Any] = {}
+    try:
+        loaded = json.loads((model_dir / "axdiffusion.json").read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            descriptor = loaded
+    except (OSError, json.JSONDecodeError):
+        pass
+
+    arch = str(descriptor.get("arch") or "")
+    tasks = descriptor.get("tasks") if isinstance(descriptor.get("tasks"), list) else []
+    folder = model_dir.name.lower()
+    is_image = arch == "minimax-h3-image" or "h3-image" in folder
+    is_ref2v = "ref2video" in tasks or "ref2v" in folder
+
+    if is_image:
+        model_id = "minimax-h3-image"
+        name = "MiniMax-H3-Image"
+        api_type = "openai-images"
+        endpoints = ["/v1/images/generations", "/v1/models", "/v1/loras", "/v1/jobs", "/health"]
+        estimated_cmm_mb = 34816
+        default_port = 18500
+        notes = "OpenAI Images compatible; reference editing via /v1/jobs."
+    elif is_ref2v:
+        model_id = "minimax-h3-ref2v"
+        name = "MiniMax-H3-Ref2V"
+        api_type = "openai-videos"
+        endpoints = ["/v1/videos", "/v1/models", "/health"]
+        estimated_cmm_mb = 40960
+        default_port = 18502
+        notes = "Async /v1/videos (OpenAI Videos compatible); ref2video (1-3 reference images)."
+    else:
+        model_id = "minimax-h3-video"
+        name = "MiniMax-H3-Video"
+        api_type = "openai-videos"
+        endpoints = ["/v1/videos", "/v1/models", "/health"]
+        estimated_cmm_mb = 40960
+        default_port = 18501
+        notes = "Async /v1/videos (OpenAI Videos compatible); txt2video and img2video."
+
+    return {
+        "schema_version": 1,
+        "id": model_id,
+        "name": name,
+        "version": "",
+        "engine": "axdiffusion-server",
+        "artifacts": {
+            "binary": "bin/axdiffusion-server",
+            "model": "axdiffusion.json",
+        },
+        "capabilities": ["image_gen"],
+        "runtime_type": "service",
+        "max_context": 20480,
+        "estimated_cmm_mb": estimated_cmm_mb,
+        "profiles": {"default": {"startup_timeout_seconds": 900}},
+        "launch": {
+            "argv": ["--model", ".", "--port", "{port}", "--out-dir", "output", "--lora-dir", "loras"],
+            "health_path": "/health",
+            "out_dir": "output",
+            "default_port": default_port,
+        },
+        "api": {
+            "type": api_type,
+            "base_path": "/v1",
+            "endpoints": endpoints,
+            "web_ui": "/",
+            "notes": notes,
+        },
     }

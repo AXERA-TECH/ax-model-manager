@@ -1,5 +1,20 @@
 # Releases
 
+## 0.8.1 — 2026-12-06
+
+Auto-detect H3 image/video packages without `model.json`.
+
+- **H3 Image / Video 自动识别**：扫描到 `axdiffusion.json` + `bin/axdiffusion-server`
+  时，自动推断 `axdiffusion-server` 启动模板（`--model . --port {port} --out-dir
+  output --lora-dir loras`、`/health`、`openai-images` / `openai-videos`、默认端口
+  18500 / 18501 / 18502、CMM 估算 34–40GB），不再要求 `model.json` 或手工登记
+- 修复在其他板子安装后 H3 Image 被误判为 llama-server 模型，报
+  `artifact binary does not exist or is not a file: bin/llama-server`、
+  `artifacts.model is required` 的问题
+- H3 包没有 `model.json` 时仍显示为 draft，但校验通过即可直接启动，无需手动
+  「确认 manifest」
+- 新增 3 个测试（共 101 个）
+
 ## 0.8.0 — 2026-12-05
 
 Live status strip feed for LiteWebUI.

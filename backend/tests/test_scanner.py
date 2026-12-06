@@ -73,6 +73,30 @@ def test_scan_finds_axdiffusion_package(model_root: Path) -> None:
     assert record["manifest"]["launch"]["argv"][0] == "--model"
 
 
+def test_scan_infers_axdiffusion_package_without_model_json(model_root: Path) -> None:
+    package = model_root / "MiniMax-H3-Image-AX8860"
+    (package / "bin").mkdir(parents=True)
+    binary = package / "bin" / "axdiffusion-server"
+    binary.write_text("#!/bin/sh\n")
+    binary.chmod(0o755)
+    (package / "axdiffusion.json").write_text(json.dumps({
+        "arch": "minimax-h3-image",
+        "tasks": ["txt2img", "edit"],
+    }), encoding="utf-8")
+
+    record = scan_models(model_root)[0]
+
+    assert record["id"] == "minimax-h3-image"
+    assert record["valid"] is True
+    assert record["ready_to_start"] is True
+    assert record["manifest_review_required"] is False
+    assert record["manifest_source"] == "draft"
+    assert record["manifest"]["engine"] == "axdiffusion-server"
+    assert record["manifest"]["artifacts"]["binary"] == "bin/axdiffusion-server"
+    assert record["manifest"]["launch"]["default_port"] == 18500
+    assert record["api_type"] == "openai-images"
+
+
 def test_scan_reports_traversal_manifest(model_root: Path) -> None:
     package = model_root / "evil-model"
     package.mkdir()
