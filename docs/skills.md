@@ -71,7 +71,6 @@ Manager 配置 `registry_url` 后，「仓库」Tab 可以列出模型、比对�
 ```bash
 MANAGER=http://<board-ip>:18090
 RUNTIME=http://<board-ip>:<llama-port>
-TOKEN=<manager-token>
 MODEL_ID=<model-id>
 JOB_ID=<job-id>
 ```
@@ -79,17 +78,16 @@ JOB_ID=<job-id>
 除 `GET /health` 外，Manager API 都需要：
 
 ```http
-Authorization: Bearer <manager-token>
 ```
 
 示例：
 
 ```bash
 curl "$MANAGER/health"
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/models"
+curl "$MANAGER/api/v1/models"
 ```
 
-不要把 token、真实板卡 IP、密码写入前端源码、文档或 Git 仓库。
+不要把真实板卡 IP、密码写入前端源码、文档或 Git 仓库。
 
 ## 4. 标准接入流程
 
@@ -112,7 +110,7 @@ curl "$MANAGER/health"
 ### Step 2：读取模型列表
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/models"
+curl "$MANAGER/api/v1/models"
 ```
 
 重点字段：
@@ -131,7 +129,7 @@ active_job               当前运行任务
 ### Step 3：读取模型详情和默认值
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/models/$MODEL_ID"
+curl "$MANAGER/api/v1/models/$MODEL_ID"
 ```
 
 `defaults` 可包含：
@@ -161,7 +159,6 @@ curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/models/$MODEL_ID"
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/preview" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"profile": "default"}'
 ```
@@ -172,7 +169,6 @@ curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/preview" \
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/start" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "profile": "default",
@@ -201,7 +197,7 @@ curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/start" \
 启动是异步任务，返回 `job_id` 后轮询：
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/jobs/$JOB_ID"
+curl "$MANAGER/api/v1/jobs/$JOB_ID"
 ```
 
 状态变为 `running` 后读取：
@@ -312,7 +308,6 @@ E2E = final_chunk_time - request_start
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/stop" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"mode": "block", "timeout_seconds": 15}'
 ```
@@ -328,7 +323,7 @@ curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/stop" \
 ### 当前值和最大值
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/resources"
+curl "$MANAGER/api/v1/resources"
 ```
 
 返回：
@@ -384,7 +379,6 @@ curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/resources"
 
 ```bash
 curl -X POST "$MANAGER/api/v1/resources/max/reset" \
-  -H "Authorization: Bearer $TOKEN"
 ```
 
 返回：
@@ -404,7 +398,7 @@ curl -X POST "$MANAGER/api/v1/resources/max/reset" \
 已有客户端可以继续使用：
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/dashboard"
+curl "$MANAGER/api/v1/dashboard"
 ```
 
 `dashboard.resources` 保持为当前快照。新增 `dashboard.resource_monitor` 包含 `current / max / sample_count`，适合一个请求同时刷新模型列表和资源概况。
@@ -439,13 +433,13 @@ curl "$RUNTIME/metrics"
 "allowed_origins": ["http://<frontend-host>:<frontend-port>"]
 ```
 
-更安全的架构是把 Manager token 保存在上位机后端，由上位机后端做 BFF 代理：
+更安全的架构是由上位机后端做 BFF 代理，不把 Manager 和 runtime 直接暴露给浏览器：
 
 ```text
 Browser → Third-party frontend backend → Model Manager / llama-server
 ```
 
-桌面软件或服务端调用没有 CORS 限制，但仍应安全保存 token。
+桌面软件或服务端调用没有 CORS 限制，但仍应保证板卡端口只对可信网络开放。
 
 ## 9. 错误处理建议
 
@@ -487,7 +481,7 @@ Browser → Third-party frontend backend → Model Manager / llama-server
 2. 所有控制动作必须保留 audit。
 3. 停止模型前保留 `/slots` busy guard。
 4. 模型路径必须限制在 model root 内。
-5. 不提交真实 IP、token、密码或内部模型路径。
+5. 不提交真实 IP、密码或内部模型路径。
 6. 新 API 需要更新 README / 用户指南、OpenAPI 行为和测试。
 7. 默认用小型 2B 模型做生命周期回归。
 8. 不能伪造 NPU utilization、ViT 耗时或后端未上报的性能指标。

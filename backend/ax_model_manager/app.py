@@ -7,7 +7,6 @@ import socket
 import threading
 import time
 import urllib.request
-from hmac import compare_digest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -348,15 +347,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_headers=["Authorization", "Content-Type"],
         )
 
-    async def require_auth(request: Request) -> None:
-        token = request.app.state.settings.auth_token
-        if not token:
-            return
-        authorization = request.headers.get("Authorization", "")
-        expected = f"Bearer {token}".encode("utf-8")
-        if not compare_digest(authorization.encode("utf-8"), expected):
-            raise HTTPException(status_code=401, detail="unauthorized")
-
     @app.get("/health")
     async def health() -> dict[str, Any]:
         return {
@@ -365,7 +355,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "mode": "read-only" if app.state.settings.read_only else "control-enabled",
         }
 
-    @app.get("/api/v1/config", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/config")
     async def config() -> dict[str, Any]:
         return app.state.settings.public_dict()
 
@@ -400,7 +390,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         scan_cache.update(key=key, expires_at=now + SCAN_CACHE_TTL, records=records)
         return [dict(item) for item in records]
 
-    @app.get("/api/v1/models", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/models")
     async def models() -> dict[str, Any]:
         try:
             records = cached_scan_models(
@@ -430,7 +420,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "models": rows,
         }
 
-    @app.post("/api/v1/models/scan", dependencies=[Depends(require_auth)])
+    @app.post("/api/v1/models/scan")
     async def scan_model_root(request: Request) -> dict[str, Any]:
         """Rescan the configured model root without changing it."""
 
@@ -471,7 +461,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 return record
         raise HTTPException(status_code=404, detail=f"model not found: {model_id}")
 
-    @app.get("/api/v1/models/{model_id}", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/models/{model_id}")
     async def model_detail(model_id: str) -> dict[str, Any]:
         record = find_model(model_id)
         active = app.state.jobs.active_for_model(model_id)
@@ -491,7 +481,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ][:10]
         return record
 
-    @app.get("/api/v1/models/{model_id}/manifest", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/models/{model_id}/manifest")
     async def model_manifest(model_id: str) -> dict[str, Any]:
         record = find_model(model_id)
         return {
@@ -504,7 +494,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "manifest": record["manifest"],
         }
 
-    @app.get("/api/v1/models/{model_id}/validate", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/models/{model_id}/validate")
     async def validate_model(model_id: str) -> dict[str, Any]:
         record = find_model(model_id)
         return {
@@ -522,7 +512,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(
         "/api/v1/config/validate",
-        dependencies=[Depends(require_auth)],
     )
     async def validate_config(
         body: ConfigValidateRequest,
@@ -552,7 +541,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.put(
         "/api/v1/config",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def update_config(body: ConfigUpdateRequest, request: Request) -> dict[str, Any]:
         if body.model_root is None and body.max_running_models is None:
@@ -646,7 +635,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(
         "/api/v1/models/{model_id}/manifest/confirm",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def confirm_manifest(model_id: str, request: Request) -> dict[str, Any]:
         record = find_model(model_id)
@@ -713,7 +702,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.put(
         "/api/v1/models/{model_id}/profiles/{profile_id}",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def save_profile(
         model_id: str,
@@ -741,7 +730,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.delete(
         "/api/v1/models/{model_id}/profiles/{profile_id}",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def delete_profile(
         model_id: str,
@@ -760,7 +749,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(
         "/api/v1/models/{model_id}/profiles/{profile_id}/duplicate",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def duplicate_profile(
         model_id: str,
@@ -785,7 +774,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(
         "/api/v1/models/{model_id}/profiles/{profile_id}/reset",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def reset_profile(model_id: str, profile_id: str, request: Request) -> dict[str, Any]:
         record = find_model(model_id)
@@ -806,7 +795,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get(
         "/api/v1/models/{model_id}/profiles/{left}/diff/{right}",
-        dependencies=[Depends(require_auth)],
     )
     async def profile_diff(model_id: str, left: str, right: str) -> dict[str, Any]:
         profiles = find_model(model_id)["manifest"].get("profiles", {})
@@ -1314,7 +1302,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             runtime_id=runtime_id,
         )
 
-    @app.post("/api/v1/models/{model_id}/preview", dependencies=[Depends(require_auth)])
+    @app.post("/api/v1/models/{model_id}/preview")
     async def preview_launch(model_id: str, body: StartRequest, request: Request) -> dict[str, Any]:
         record = find_model(model_id)
         if record.get("runtime_type") == "task":
@@ -1519,7 +1507,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(
         "/api/v1/models/{model_id}/start",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def start_model(model_id: str, body: StartRequest, request: Request) -> dict[str, Any]:
         record = find_model(model_id)
@@ -1529,18 +1517,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         job = begin_start(request, record, body)
         return {"job": job.public(), "existing": False}
 
-    @app.get("/api/v1/litewebui", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/litewebui")
     async def litewebui() -> dict[str, Any]:
         return litewebui_status()
 
-    @app.get("/api/v1/registry", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/registry")
     async def registry_info() -> dict[str, Any]:
         registry = app.state.registry
         info = registry.info()
         info["jobs"] = [job.public() for job in app.state.downloads.list()]
         return info
 
-    @app.get("/api/v1/registry/models", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/registry/models")
     async def registry_models() -> dict[str, Any]:
         try:
             records = cached_scan_models(
@@ -1557,14 +1545,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "downloads": [job.public() for job in app.state.downloads.list()],
         }
 
-    @app.post("/api/v1/registry/refresh", dependencies=[Depends(require_auth)])
+    @app.post("/api/v1/registry/refresh")
     async def registry_refresh() -> dict[str, Any]:
         app.state.registry.refresh()
         return app.state.registry.info()
 
     @app.post(
         "/api/v1/registry/models/{model_id}/install",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def registry_install(model_id: str) -> dict[str, Any]:
         if not is_safe_registry_id(model_id):
@@ -1577,39 +1565,39 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         job = app.state.downloads.submit(model_id, str(entry.get("revision") or ""))
         return {"job": job.public()}
 
-    @app.get("/api/v1/downloads", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/downloads")
     async def downloads() -> dict[str, Any]:
         return {"jobs": [job.public() for job in app.state.downloads.list()]}
 
-    @app.get("/api/v1/downloads/{job_id}", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/downloads/{job_id}")
     async def download_job(job_id: str) -> dict[str, Any]:
         job = app.state.downloads.get(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
         return job.public()
 
-    @app.post("/api/v1/downloads/{job_id}/pause", dependencies=[Depends(require_auth)])
+    @app.post("/api/v1/downloads/{job_id}/pause")
     async def download_pause(job_id: str) -> dict[str, Any]:
         job = app.state.downloads.pause(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
         return job.public()
 
-    @app.post("/api/v1/downloads/{job_id}/resume", dependencies=[Depends(require_auth)])
+    @app.post("/api/v1/downloads/{job_id}/resume")
     async def download_resume(job_id: str) -> dict[str, Any]:
         job = app.state.downloads.resume(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
         return job.public()
 
-    @app.post("/api/v1/downloads/{job_id}/cancel", dependencies=[Depends(require_auth)])
+    @app.post("/api/v1/downloads/{job_id}/cancel")
     async def download_cancel(job_id: str) -> dict[str, Any]:
         job = app.state.downloads.cancel(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
         return job.public()
 
-    @app.get("/api/v1/runtimes", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/runtimes")
     async def runtimes(request: Request) -> dict[str, Any]:
         reconciliation = reconcile_runtime_state()
         request.app.state.runtime_reconciliation = reconciliation
@@ -1617,7 +1605,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(
         "/api/v1/runtimes/{runtime_id}/adopt",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def adopt_runtime(runtime_id: str, request: Request) -> dict[str, Any]:
         orphan = next(
@@ -1667,7 +1655,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(
         "/api/v1/runtimes/{runtime_id}/stop",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def stop_runtime(runtime_id: str, request: Request) -> dict[str, Any]:
         orphan = next(
@@ -1683,11 +1671,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         audit(request, "orphan_runtime_stopped", runtime_id=runtime_id, exit_code=exit_code)
         return {"runtime_id": runtime_id, "stopped": True, "exit_code": exit_code}
 
-    @app.get("/api/v1/jobs", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/jobs")
     async def list_jobs(request: Request) -> dict[str, Any]:
         return {"jobs": [job.public() for job in request.app.state.jobs.list()]}
 
-    @app.get("/api/v1/jobs/{job_id}", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/jobs/{job_id}")
     async def get_job(job_id: str, request: Request) -> dict[str, Any]:
         job = request.app.state.jobs.get(job_id)
         if not job:
@@ -1696,7 +1684,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get(
         "/api/v1/jobs/{job_id}/logs",
-        dependencies=[Depends(require_auth)],
         response_model=None,
     )
     async def job_logs(
@@ -1741,7 +1728,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "lines": output,
         }
 
-    @app.get("/api/v1/audit", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/audit")
     async def audit_records(request: Request, limit: int = Query(default=100, ge=1, le=1000)) -> dict[str, Any]:
         path = request.app.state.settings.data_dir / "audit.jsonl"
         rows: list[dict[str, Any]] = []
@@ -1756,7 +1743,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         continue
         return {"records": rows[-limit:]}
 
-    @app.get("/api/v1/dashboard", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/dashboard")
     async def dashboard(request: Request) -> dict[str, Any]:
         try:
             records = cached_scan_models(
@@ -1791,7 +1778,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "runtime_reconciliation": reconciliation,
         }
 
-    @app.get("/api/v1/resources", dependencies=[Depends(require_auth)])
+    @app.get("/api/v1/resources")
     async def resources(request: Request) -> dict[str, Any]:
         return sample_resources(request)
 
@@ -1820,7 +1807,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         return JSONResponse(payload, headers={"Access-Control-Allow-Origin": "*"})
 
-    @app.post("/api/v1/resources/max/reset", dependencies=[Depends(require_auth)])
+    @app.post("/api/v1/resources/max/reset")
     async def reset_resource_maxima(request: Request) -> dict[str, Any]:
         state = request.app.state.resource_state
         with state["lock"]:
@@ -1835,7 +1822,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(
         "/api/v1/models/{model_id}/stop",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def stop_model(model_id: str, body: StopRequest, request: Request) -> dict[str, Any]:
         candidates = [
@@ -1884,7 +1871,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(
         "/api/v1/models/{model_id}/restart",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def restart_model(model_id: str, body: RestartRequest, request: Request) -> dict[str, Any]:
         record = find_model(model_id)
@@ -1976,7 +1963,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post(
         "/api/v1/models/{model_id}/switch-to",
-        dependencies=[Depends(require_auth), Depends(require_control)],
+        dependencies=[Depends(require_control)],
     )
     async def switch_model(model_id: str, body: SwitchRequest, request: Request) -> dict[str, Any]:
         # Validate the complete target before touching the currently healthy runtime.

@@ -1,7 +1,6 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const tokenInput = $('token');
 let timer = null;
 let currentLogJob = null;
 let logTimer = null;
@@ -22,7 +21,6 @@ let lastRegistryInfo = { configured: false };
 let lastRegistryDownloads = [];
 const CONTEXT_OPTIONS = [4096, 8192, 16384, 32768, 65536, 131072, 262144];
 
-tokenInput.value = localStorage.getItem('axmm.token') || '';
 
 function applyTheme(theme) {
   const selected = theme === 'dark' ? 'dark' : 'light';
@@ -30,11 +28,6 @@ function applyTheme(theme) {
   localStorage.setItem('axmm.theme', selected);
   $('theme-toggle').textContent = selected === 'light' ? '🌙' : '☀️';
   $('theme-toggle').title = selected === 'light' ? '切换到深色主题' : '切换到浅色主题';
-}
-
-function authHeaders() {
-  const token = tokenInput.value.trim();
-  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 function showAlert(message) {
@@ -78,7 +71,6 @@ async function api(path, options = {}) {
     response = await fetch(path, {
       ...options,
       headers: {
-        ...authHeaders(),
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
         ...(options.headers || {}),
       },
@@ -92,9 +84,6 @@ async function api(path, options = {}) {
   let payload = {};
   try { payload = await response.json(); } catch (_) {}
   if (!response.ok) {
-    if (response.status === 401) {
-      throw new Error('访问令牌无效或未登录，请重新输入 Bearer token');
-    }
     if (response.status === 403) {
       throw new Error('没有权限执行该操作，请确认 Manager 已启用控制模式');
     }
@@ -1805,11 +1794,6 @@ function scheduleRefresh() {
   timer = setInterval(refresh, 2500);
 }
 
-$('connect').onclick = () => {
-  localStorage.setItem('axmm.token', tokenInput.value.trim());
-  refresh();
-  scheduleRefresh();
-};
 $('refresh').onclick = async () => {
   try {
     await api('/api/v1/models/scan', { method: 'POST' });
@@ -1884,7 +1868,6 @@ $('registry-filter').onchange = () => {
   const filter = $('registry-filter').value;
   renderRegistry(lastRegistryModels, lastRegistryInfo, lastRegistryDownloads);
 };
-tokenInput.addEventListener('keydown', event => { if (event.key === 'Enter') $('connect').click(); });
 
 document.querySelectorAll('[data-demo]').forEach(button => {
   button.addEventListener('click', () => openDemo(button.dataset.demo));
@@ -1896,27 +1879,12 @@ const initialTab = location.hash.slice(1);
 if (initialTab && document.getElementById(`tab-${initialTab}`)) switchTab(initialTab);
 
 async function bootstrap() {
-  if (tokenInput.value.trim()) {
-    refresh();
-    scheduleRefresh();
-    return;
-  }
   try {
-    const config = await api('/api/v1/config');
-    if (config?.authentication === false) {
-      tokenInput.classList.add('hidden');
-      $('connect').classList.add('hidden');
-      refresh();
-      scheduleRefresh();
-      return;
-    }
-    showAlert('请输入访问令牌后点击连接');
+    await api('/api/v1/config');
   } catch (error) {
-    if (/访问令牌|未登录|401/.test(error.message)) {
-      showAlert('请输入访问令牌后点击连接');
-    } else {
-      showAlert(error.message);
-    }
+    showAlert(error.message);
   }
+  refresh();
+  scheduleRefresh();
 }
 bootstrap();

@@ -14,7 +14,7 @@ http://<board-ip>:18090/openapi.json
 http://<board-ip>:18090/docs
 ```
 
-> 文档中的 `<board-ip>`、`<manager-token>`、`<model-id>`、`<runtime-model-id>` 都是占位符。不要把真实 IP、token、密码或内部模型路径写入前端源码、截图或 Git 仓库。
+> 文档中的 `<board-ip>`、`<model-id>`、`<runtime-model-id>` 都是占位符。不要把真实 IP、密码或内部模型路径写入前端源码、截图或 Git 仓库。
 
 ---
 
@@ -92,7 +92,7 @@ tempmon :8080（独立项目）
 | 4 分屏同时推理同一模型 | 不支持 | 显示排队状态，不要承诺并行 |
 | Qwen3-TTS one-shot task | Manager 不作为长驻 service 启动 | 需要单独 task 流程；本期 UI 不纳入 Manager service 演示 |
 | 模型下载 / HF 更新 | 不在 Manager 范围 | 模型包由部署流程准备 |
-| 多用户角色 / 细粒度权限 | 不支持 | 单 Manager Bearer token |
+| 多用户角色 / 细粒度权限 | 不支持 | 无内置鉴权，依赖网络隔离 |
 
 ---
 
@@ -105,7 +105,6 @@ tempmon :8080（独立项目）
 ```text
 board_ip        板卡 IP
 manager_port    默认 18090
-manager_token   Manager Bearer token
 ```
 
 派生地址：
@@ -117,24 +116,20 @@ RUNTIME = http://<board-ip>:<job.port>
 
 ### 2.2 Manager 认证
 
-除 `GET /health` 外，Manager API 需要：
-
-```http
-Authorization: Bearer <manager-token>
-```
+Manager 默认不启用鉴权，所有 API 直接访问。请只在隔离或可信网络中暴露 `18090` 端口。
 
 示例：
 
 ```bash
 curl "$MANAGER/health"
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/models"
+curl "$MANAGER/api/v1/models"
 ```
 
 ### 2.3 推理服务认证
 
 当前 Manager 不代理推理流量，也不为 llama-server 注入 OpenAI API key。第三方 UI 应直接访问 runtime 端口。
 
-部署方需要保证板卡端口只暴露给可信上位机网络。不要把 Manager token 发给 llama-server；两者认证体系不同。
+部署方需要保证板卡端口只暴露给可信上位机网络。Manager 不代理推理流量，也不为 llama-server 注入 API key。
 
 ### 2.4 浏览器跨源
 
@@ -150,7 +145,7 @@ curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/models"
 Browser → 第三方 UI 后端 / BFF → Model Manager / llama-server
 ```
 
-这样 token 保存在 UI 后端，不暴露给浏览器。
+这样 Manager 和 runtime 都不直接暴露给浏览器。
 
 ### 2.5 UI 不允许出现的操作
 
@@ -213,7 +208,7 @@ curl "$MANAGER/health"
 ### 4.2 读取配置
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/config"
+curl "$MANAGER/api/v1/config"
 ```
 
 关键字段：
@@ -225,11 +220,8 @@ llama_port_min / llama_port_max
 max_running_models
 read_only
 enable_control
-authentication
 allowed_origins
 ```
-
-该接口不返回 token。
 
 ### 4.3 修改模型根目录 / 最大并行模型数
 
@@ -237,7 +229,6 @@ allowed_origins
 
 ```bash
 curl -X PUT "$MANAGER/api/v1/config" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"model_root": "<model-root>"}'
 ```
@@ -249,7 +240,6 @@ curl -X PUT "$MANAGER/api/v1/config" \
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/scan" \
-  -H "Authorization: Bearer $TOKEN"
 ```
 
 返回发现的模型数量、可启动数量和扫描错误。`GET /api/v1/models` 也会扫描，
@@ -259,7 +249,6 @@ curl -X POST "$MANAGER/api/v1/models/scan" \
 
 ```bash
 curl -X PUT "$MANAGER/api/v1/config" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"max_running_models": 2}'
 ```
@@ -273,7 +262,7 @@ curl -X PUT "$MANAGER/api/v1/config" \
 ### 5.1 获取模型列表
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/models"
+curl "$MANAGER/api/v1/models"
 ```
 
 返回 `models[]`。UI 卡片建议重点展示：
@@ -303,8 +292,7 @@ UI 规则：
 ### 5.2 获取模型详情
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "$MANAGER/api/v1/models/$MODEL_ID"
+curl "$MANAGER/api/v1/models/$MODEL_ID"
 ```
 
 详情包含 manifest、artifacts、profiles、defaults、recent jobs。
@@ -342,8 +330,7 @@ UI 使用规则：
 ### 5.4 校验模型
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "$MANAGER/api/v1/models/$MODEL_ID/validate"
+curl "$MANAGER/api/v1/models/$MODEL_ID/validate"
 ```
 
 返回：
@@ -364,7 +351,6 @@ artifacts
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/preview" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"profile": "default"}'
 ```
@@ -425,7 +411,6 @@ curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/preview" \
 
 ```bash
 curl -X PUT "$MANAGER/api/v1/models/$MODEL_ID/profiles/$PROFILE" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"context": 8192, "batch": 4096, "ubatch": 4096, "mtp": false}'
 ```
@@ -434,14 +419,12 @@ curl -X PUT "$MANAGER/api/v1/models/$MODEL_ID/profiles/$PROFILE" \
 
 ```bash
 curl -X DELETE "$MANAGER/api/v1/models/$MODEL_ID/profiles/$PROFILE" \
-  -H "Authorization: Bearer $TOKEN"
 ```
 
 复制：
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/profiles/$PROFILE/duplicate" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"target": "benchmark-greedy"}'
 ```
@@ -450,14 +433,12 @@ curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/profiles/$PROFILE/duplicate" \
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/profiles/$PROFILE/reset" \
-  -H "Authorization: Bearer $TOKEN"
 ```
 
 Diff：
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "$MANAGER/api/v1/models/$MODEL_ID/profiles/$LEFT/diff/$RIGHT"
+curl "$MANAGER/api/v1/models/$MODEL_ID/profiles/$LEFT/diff/$RIGHT"
 ```
 
 ---
@@ -468,7 +449,6 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/start" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"profile":"default","context":4096,"batch":4096,"ubatch":4096,"mtp":false}'
 ```
@@ -489,7 +469,7 @@ curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/start" \
 ### 7.2 轮询 job
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/jobs/$JOB_ID"
+curl "$MANAGER/api/v1/jobs/$JOB_ID"
 ```
 
 常见状态：
@@ -771,7 +751,7 @@ curl "$RUNTIME/metrics"
 建议 UI 每 1 秒调用一次，并在应用内统一分发：
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/resources"
+curl "$MANAGER/api/v1/resources"
 ```
 
 返回结构：
@@ -821,7 +801,6 @@ curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/resources"
 
 ```bash
 curl -X POST "$MANAGER/api/v1/resources/max/reset" \
-  -H "Authorization: Bearer $TOKEN"
 ```
 
 只清除 max，不改变 current。
@@ -831,7 +810,7 @@ curl -X POST "$MANAGER/api/v1/resources/max/reset" \
 兼容接口：
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/dashboard"
+curl "$MANAGER/api/v1/dashboard"
 ```
 
 返回模型概况、active jobs、`resources` 当前快照和 `resource_monitor.current/max`。
@@ -844,7 +823,6 @@ curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/dashboard"
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/stop" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"mode":"block","timeout_seconds":15}'
 ```
@@ -861,7 +839,6 @@ UI 必须把 `force` 做成二次确认。
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/restart" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"profile":"default","stop_timeout_seconds":15}'
 ```
@@ -872,7 +849,6 @@ curl -X POST "$MANAGER/api/v1/models/$MODEL_ID/restart" \
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/$TARGET_MODEL_ID/switch-to" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"profile":"default","stop_timeout_seconds":15}'
 ```
@@ -886,14 +862,13 @@ curl -X POST "$MANAGER/api/v1/models/$TARGET_MODEL_ID/switch-to" \
 ### 12.1 Job 列表
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/jobs"
+curl "$MANAGER/api/v1/jobs"
 ```
 
 ### 12.2 日志
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "$MANAGER/api/v1/jobs/$JOB_ID/logs?lines=200&errors_only=true"
+curl "$MANAGER/api/v1/jobs/$JOB_ID/logs?lines=200&errors_only=true"
 ```
 
 支持参数：
@@ -908,7 +883,7 @@ output_format=json/text
 ### 12.3 审计
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/audit?limit=100"
+curl "$MANAGER/api/v1/audit?limit=100"
 ```
 
 控制动作会记录 start / stop / restart / switch / config / manifest / profile 等审计事件。
@@ -920,21 +895,19 @@ curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/audit?limit=100"
 查看 Manager 识别到的 runtime / orphan：
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/runtimes"
+curl "$MANAGER/api/v1/runtimes"
 ```
 
 接管孤儿：
 
 ```bash
 curl -X POST "$MANAGER/api/v1/runtimes/$RUNTIME_ID/adopt" \
-  -H "Authorization: Bearer $TOKEN"
 ```
 
 停止孤儿：
 
 ```bash
 curl -X POST "$MANAGER/api/v1/runtimes/$RUNTIME_ID/stop" \
-  -H "Authorization: Bearer $TOKEN"
 ```
 
 一般第三方 UI 可以只展示诊断结果，不默认提供高危操作。
@@ -985,7 +958,6 @@ curl -X POST "$MANAGER/api/v1/runtimes/$RUNTIME_ID/stop" \
 | 场景 | HTTP / 状态 | UI 处理 |
 |---|---:|---|
 | Manager 离线 | 网络错误 | 提示设备不可达，不自动重试控制动作 |
-| token 错误 | 401 | 提示重新配置 token |
 | 控制未开启 | 404 | 提示板端 Manager 是 read-only |
 | 模型不存在 | 404 | 刷新模型列表 |
 | `ready_to_start=false` | 400 | 展示校验错误 |
@@ -1004,7 +976,7 @@ curl -X POST "$MANAGER/api/v1/runtimes/$RUNTIME_ID/stop" \
 第三方 UI 最小验收流程：
 
 ```text
-1. 配置 board IP + token，健康检查成功
+1. 配置 board IP，健康检查成功
 2. 模型列表显示 ready / task / capabilities / active job
 3. 模型详情能展示 profiles 与 defaults
 4. preview 能显示结构化启动参数

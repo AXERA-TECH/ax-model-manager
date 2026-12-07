@@ -11,7 +11,9 @@ from pathlib import Path
 from ax_model_manager.config import Settings, load_settings
 
 
-FIELDS = [field for field in asdict(Settings()) if field != "config_path"]
+FIELDS = [
+    field for field in asdict(Settings()) if field not in ("config_path", "auth_token")
+]
 
 
 def migrate(path: Path, *, dry_run: bool = False) -> dict:
@@ -50,7 +52,6 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     arguments = parser.parse_args()
     value = migrate(arguments.config, dry_run=arguments.dry_run)
-    value["auth_token"] = "***" if value.get("auth_token") else ""
     print(json.dumps(value, ensure_ascii=False, indent=2))
     return 0
 

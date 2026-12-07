@@ -82,17 +82,15 @@ Manager 的 user manifest（`/var/lib/axera-model-manager/models/MiniMax-H3-Imag
 
 ```bash
 MANAGER=http://<board-ip>:18090
-TOKEN=<manager token>
-
-curl -X POST -H "Authorization: Bearer $TOKEN" \
+curl -X POST \
   "$MANAGER/api/v1/models/minimax-h3-image/start" \
   -H "Content-Type: application/json" -d '{"profile":"default"}'
 
 # 轮询 job，state=running 后使用 job.port
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/jobs/<job_id>"
+curl "$MANAGER/api/v1/jobs/<job_id>"
 
 # 停止（等待当前图片完成后退出）
-curl -X POST -H "Authorization: Bearer $TOKEN" \
+curl -X POST \
   "$MANAGER/api/v1/models/minimax-h3-image/stop" \
   -H "Content-Type: application/json" -d '{}'
 ```

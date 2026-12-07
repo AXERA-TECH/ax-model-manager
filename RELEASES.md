@@ -1,5 +1,15 @@
 # Releases
 
+## 0.8.2 — 2026-12-07
+
+Remove Manager bearer-token authentication.
+
+- **移除令牌鉴权**：Web UI 和 API 不再需要 Bearer token，打开页面即可访问，
+  降低板端演示和同事试用的心智负担
+- 安装脚本不再生成随机 token；已有配置中的 `auth_token` 会被忽略（兼容旧配置）
+- 移除 UI 上的「访问令牌」输入框和「连接」按钮
+- 更新文档、回归脚本和测试；回归脚本改为验证 API 无需鉴权即可访问
+
 ## 0.8.1 — 2026-12-06
 
 Auto-detect H3 image/video packages without `model.json`.

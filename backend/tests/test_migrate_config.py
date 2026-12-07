@@ -20,14 +20,13 @@ def load_module():
     return module
 
 
-def test_migration_adds_defaults_and_preserves_token(tmp_path: Path) -> None:
+def test_migration_adds_defaults(tmp_path: Path) -> None:
     module = load_module()
     config = tmp_path / "config.json"
     config.write_text(
         json.dumps(
             {
                 "model_root": "/mnt/models",
-                "auth_token": "board-secret",
                 "enable_control": True,
                 "process_backend": "systemd",
             }
@@ -38,7 +37,6 @@ def test_migration_adds_defaults_and_preserves_token(tmp_path: Path) -> None:
     result = module.migrate(config)
 
     assert result["model_root"] == "/mnt/models"
-    assert result["auth_token"] == "board-secret"
     assert result["enable_control"] is True
     assert result["process_backend"] == "systemd"
     assert result["manager_port"] == 18090
@@ -63,20 +61,3 @@ def test_migration_dry_run_does_not_create_config(tmp_path: Path) -> None:
 
     assert result["model_root"] == "/mnt/models"
     assert not config.exists()
-
-
-def test_cli_masks_auth_token(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    module = load_module()
-    config = tmp_path / "config.json"
-    config.write_text(json.dumps({"auth_token": "board-secret"}), encoding="utf-8")
-    monkeypatch.setattr("sys.argv", ["migrate_config.py", str(config), "--dry-run"])
-
-    assert module.main() == 0
-
-    rendered = capsys.readouterr().out
-    assert "board-secret" not in rendered
-    assert json.loads(rendered)["auth_token"] == "***"

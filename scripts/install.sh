@@ -10,8 +10,6 @@ CONFIG_PATH="${CONFIG_DEFAULT}"
 DATA_DIR="${DATA_DIR_DEFAULT}"
 MODEL_ROOT=/mnt/models
 MANAGER_PORT=18090
-TOKEN=""
-NO_TOKEN=0
 TEMPMON_INSTALL=1
 LITEWEBUI_INSTALL=0
 LITEWEBUI_VERSION="latest"
@@ -32,8 +30,6 @@ Options:
   --data-dir PATH      state/log directory  (default: /var/lib/axera-model-manager)
   --model-root PATH    model root
   --port NUMBER        manager port
-  --token TOKEN        bearer token; generated when absent
-  --no-token           disable bearer token auth (trusted networks only)
   --no-tempmon         do not install the bundled tempmon agent
   --with-litewebui     install LiteWebUI from its GitHub release (latest)
   --with-litewubui=V   install a specific LiteWebUI version
@@ -54,8 +50,6 @@ while [[ $# -gt 0 ]]; do
     --data-dir) DATA_DIR="${2:?missing value}"; shift 2 ;;
     --model-root) MODEL_ROOT="${2:?missing value}"; shift 2 ;;
     --port) MANAGER_PORT="${2:?missing value}"; shift 2 ;;
-    --token) TOKEN="${2:?missing value}"; shift 2 ;;
-    --no-token) NO_TOKEN=1; shift ;;
     --no-tempmon) TEMPMON_INSTALL=0; shift ;;
     --with-litewebui) LITEWEBUI_INSTALL=1; shift ;;
     --with-litewubui=*) LITEWEBUI_INSTALL=1; LITEWEBUI_VERSION="${1#*=}"; shift ;;
@@ -90,16 +84,7 @@ chmod 700 "${DATA_DIR}"
 if [[ -f "${CONFIG_PATH}" ]]; then
   log "preserving existing config: ${CONFIG_PATH}"
 else
-  if [[ ${NO_TOKEN} -eq 1 ]]; then
-    TOKEN=""
-  elif [[ -z "${TOKEN}" ]]; then
-    TOKEN="$(python3 - <<'PY'
-import secrets
-print(secrets.token_urlsafe(32))
-PY
-)"
-  fi
-  TOKEN="${TOKEN}" MODEL_ROOT="${MODEL_ROOT}" MANAGER_PORT="${MANAGER_PORT}" DATA_DIR="${DATA_DIR}" \
+  MODEL_ROOT="${MODEL_ROOT}" MANAGER_PORT="${MANAGER_PORT}" DATA_DIR="${DATA_DIR}" \
     python3 - "$CONFIG_PATH" <<'PY'
 import json
 import os
@@ -120,7 +105,6 @@ value = {
     "min_free_cmm_mb": 1024,
     "min_os_available_mb": 1024,
     "max_npu_temp_c": 85.0,
-    "auth_token": os.environ["TOKEN"],
     "allowed_origins": [],
 }
 path.parent.mkdir(parents=True, exist_ok=True)

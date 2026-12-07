@@ -7,16 +7,12 @@ from ax_model_manager.app import create_app
 from ax_model_manager.config import Settings
 
 
-def make_client(model_root: Path, token: str = "") -> TestClient:
-    return TestClient(create_app(Settings(
-        model_root=model_root,
-        auth_token=token,
-        allowed_origins=("http://localhost:5173",) if token else (),
-    )))
+def make_client(model_root: Path) -> TestClient:
+    return TestClient(create_app(Settings(model_root=model_root)))
 
 
 def test_health_is_public(model_root: Path) -> None:
-    with make_client(model_root, token="secret") as client:
+    with make_client(model_root) as client:
         response = client.get("/health")
         assert response.status_code == 200
         assert response.json() == {
@@ -26,14 +22,10 @@ def test_health_is_public(model_root: Path) -> None:
         }
 
 
-def test_read_endpoints_require_token_when_configured(model_root: Path) -> None:
-    with make_client(model_root, token="secret") as client:
-        assert client.get("/api/v1/models").status_code == 401
-        assert client.get("/api/v1/models/fixture-model").status_code == 401
-
-        response = client.get("/api/v1/models", headers={"Authorization": "Bearer secret"})
-        assert response.status_code == 200
-        assert response.json()["count"] == 1
+def test_read_endpoints_are_open(model_root: Path) -> None:
+    with make_client(model_root) as client:
+        assert client.get("/api/v1/models").status_code == 200
+        assert client.get("/api/v1/models/fixture-model").status_code == 200
 
 
 def test_models_endpoint_returns_summaries(model_root: Path) -> None:
@@ -71,9 +63,8 @@ def test_invalid_model_root_returns_503(tmp_path: Path) -> None:
         assert response.status_code == 503
 
 
-def test_config_does_not_expose_token(model_root: Path) -> None:
-    with make_client(model_root, token="secret") as client:
-        response = client.get("/api/v1/config", headers={"Authorization": "Bearer secret"})
+def test_config_is_public(model_root: Path) -> None:
+    with make_client(model_root) as client:
+        response = client.get("/api/v1/config")
         assert response.status_code == 200
-        assert response.json()["authentication"] is True
-        assert "secret" not in response.text
+        assert "auth_token" not in response.text

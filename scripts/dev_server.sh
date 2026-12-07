@@ -3,7 +3,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export AX_MODEL_MANAGER_MODEL_ROOT="${AX_MODEL_MANAGER_MODEL_ROOT:-$ROOT/fixtures/models/generated}"
-export AX_MODEL_MANAGER_TOKEN="${AX_MODEL_MANAGER_TOKEN:-local-dev-token}"
 
 if [[ ! -d "$AX_MODEL_MANAGER_MODEL_ROOT" ]]; then
   "$ROOT/scripts/create_fixtures.py" "$AX_MODEL_MANAGER_MODEL_ROOT"

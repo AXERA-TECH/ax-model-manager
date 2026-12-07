@@ -85,7 +85,6 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/create_fixtures.py fixtures/models/generated
-          AX_MODEL_MANAGER_TOKEN=local-dev-token \
           AX_MODEL_MANAGER_MODEL_ROOT="$PWD/fixtures/models/generated" \
             uvicorn ax_model_manager.app:app \
             --app-dir backend \
@@ -118,8 +117,7 @@ jobs:
           curl --fail --silent http://127.0.0.1:18090/ui/app.js -o /tmp/ax-model-manager-app.js
           grep -q 'AXERA Model Manager' /tmp/ax-model-manager-index.html
           grep -q 'renderDeviceResources' /tmp/ax-model-manager-app.js
-          AX_MODEL_MANAGER_TOKEN=local-dev-token \
-            ./scripts/regression.sh http://127.0.0.1:18090
+          ./scripts/regression.sh http://127.0.0.1:18090
 
       - name: Upload release archive
         uses: actions/upload-artifact@v4

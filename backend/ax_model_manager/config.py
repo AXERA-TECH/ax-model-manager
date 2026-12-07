@@ -25,6 +25,7 @@ class Settings:
     min_free_cmm_mb: int = 1024
     min_os_available_mb: int = 1024
     max_npu_temp_c: float = 85.0
+    # Deprecated: bearer auth was removed. Kept so existing config files still load.
     auth_token: str = ""
     allowed_origins: tuple[str, ...] = ()
     registry_enabled: bool = False
@@ -80,7 +81,6 @@ class Settings:
             "min_free_cmm_mb": self.min_free_cmm_mb,
             "min_os_available_mb": self.min_os_available_mb,
             "max_npu_temp_c": self.max_npu_temp_c,
-            "authentication": bool(self.auth_token),
             "allowed_origins": list(self.allowed_origins),
             "registry_enabled": self.registry_enabled,
             "registry_url": self.registry_url,
@@ -103,8 +103,6 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
     # Environment overrides are intentionally useful for local development and tests.
     if os.environ.get("AX_MODEL_MANAGER_MODEL_ROOT"):
         values["model_root"] = os.environ["AX_MODEL_MANAGER_MODEL_ROOT"]
-    if os.environ.get("AX_MODEL_MANAGER_TOKEN"):
-        values["auth_token"] = os.environ["AX_MODEL_MANAGER_TOKEN"]
 
     known = Settings.__dataclass_fields__.keys()
     unknown = sorted(set(values) - set(known))
@@ -127,7 +125,7 @@ def load_settings(config_path: str | Path | None = None) -> Settings:
         min_free_cmm_mb=int(values.get("min_free_cmm_mb", 1024)),
         min_os_available_mb=int(values.get("min_os_available_mb", 1024)),
         max_npu_temp_c=float(values.get("max_npu_temp_c", 85.0)),
-        auth_token=str(values.get("auth_token", "")),
+        auth_token="",  # deprecated; always disabled
         allowed_origins=tuple(str(item) for item in values.get("allowed_origins", [])),
         registry_enabled=bool(values.get("registry_enabled", False)),
         registry_url=str(values.get("registry_url", "")).rstrip("/"),

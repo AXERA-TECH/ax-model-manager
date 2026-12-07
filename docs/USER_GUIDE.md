@@ -37,7 +37,7 @@ Model Manager 只做管理平面，不做推理数据面：
 ┌────────────────────────────┐
 │ Browser Web UI / 上位机     │
 └────────────┬───────────────┘
-             │ HTTP + Bearer token
+             │ HTTP
 ┌────────────▼───────────────┐
 │ Model Manager API :18090   │
 │ ├─ Scanner                 │
@@ -305,7 +305,6 @@ python3 -m venv .venv
 UI:        http://127.0.0.1:18090/
 API docs:  http://127.0.0.1:18090/docs
 OpenAPI:   http://127.0.0.1:18090/openapi.json
-Token:     local-dev-token
 ```
 
 本地模式使用 fixture 和 fake subprocess，不需要真实板卡。若端口被占用：
@@ -336,31 +335,13 @@ AX_MODEL_MANAGER_PORT=18092 ./scripts/dev_server.sh
   --data-dir /var/lib/axera-model-manager
 ```
 
-首次安装会生成随机 Bearer token，并写入：
+Manager 默认不启用鉴权，API 和 Web UI 可直接访问。配置文件写入：
 
 ```text
 /etc/axera/model-manager/config.json
 ```
 
-文件权限为 `0600`。如需显式指定 token：
-
-```bash
-./scripts/install.sh \
-  --model-root "<模型文件夹>" \
-  --data-dir /var/lib/axera-model-manager \
-  --token "<your-token>"
-```
-
-可信网络内可以关闭 Bearer token：
-
-```bash
-./scripts/install.sh \
-  --model-root "<模型文件夹>" \
-  --data-dir /var/lib/axera-model-manager \
-  --no-token
-```
-
-`--no-token` 会写入空的 `auth_token`，API 和 Web UI 无需登录即可访问。仅建议在隔离或可信网络中使用。
+文件权限为 `0600`。请只在隔离或可信网络中暴露 `18090` 端口。
 
 #### 同时安装 LiteWebUI
 
@@ -462,7 +443,6 @@ http://<board-ip>:18090/docs
   "min_free_cmm_mb": 1024,
   "min_os_available_mb": 1024,
   "max_npu_temp_c": 85.0,
-  "auth_token": "",
   "allowed_origins": []
 }
 ```
@@ -480,10 +460,9 @@ http://<board-ip>:18090/docs
 | `min_free_cmm_mb` | 启动前最小 CMM 余量 |
 | `min_os_available_mb` | 启动前最小 OS 可用内存 |
 | `max_npu_temp_c` | 启动前 SoC 温度阈值（字段名保留 npu 以兼容 API） |
-| `auth_token` | Manager API Bearer token |
 | `allowed_origins` | 浏览器跨源访问白名单 |
 
-配置文件权限应保持 `0600`，不要提交真实 token。
+配置文件权限应保持 `0600`，不要提交真实板卡 IP 或模型路径。
 
 ### 修改模型根目录
 
@@ -507,12 +486,10 @@ Model root directory
 
 ```bash
 curl -X PUT "$MANAGER/api/v1/config" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"model_root": "<model-root>"}'
 
 curl -X POST "$MANAGER/api/v1/models/scan" \
-  -H "Authorization: Bearer $TOKEN"
 ```
 
 `POST /api/v1/models/scan` 返回发现的模型数量、可启动数量和扫描错误。
@@ -523,27 +500,18 @@ curl -X POST "$MANAGER/api/v1/models/scan" \
 
 ## API 调用方式
 
-除 `/health` 外，主要 API 都需要认证：
-
-```http
-Authorization: Bearer <your-token>
-```
-
 ### 1. 检查服务
 
 ```bash
 MANAGER=http://<board-ip>:18090
-TOKEN=<your-token>
-
 curl "$MANAGER/health"
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/config"
+curl "$MANAGER/api/v1/config"
 ```
 
 ### 2. 获取模型列表
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "$MANAGER/api/v1/models"
+curl "$MANAGER/api/v1/models"
 ```
 
 返回模型摘要、能力、manifest 状态、profiles、active job 和校验结果。
@@ -551,15 +519,13 @@ curl -H "Authorization: Bearer $TOKEN" \
 ### 3. 校验模型
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "$MANAGER/api/v1/models/<model-id>/validate"
+curl "$MANAGER/api/v1/models/<model-id>/validate"
 ```
 
 ### 4. 预览启动命令
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/<model-id>/preview" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "profile": "default",
@@ -576,7 +542,6 @@ curl -X POST "$MANAGER/api/v1/models/<model-id>/preview" \
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/<model-id>/start" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "profile": "default",
@@ -592,8 +557,7 @@ curl -X POST "$MANAGER/api/v1/models/<model-id>/start" \
 返回 job。启动是异步的，需要轮询：
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "$MANAGER/api/v1/jobs/<job-id>"
+curl "$MANAGER/api/v1/jobs/<job-id>"
 ```
 
 job 进入 `running` 后，从返回值读取：
@@ -653,7 +617,7 @@ predicted_per_token_ms
 ### 7. 查看资源状态
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$MANAGER/api/v1/resources"
+curl "$MANAGER/api/v1/resources"
 ```
 
 返回当前 OS/CMM、CPU percent、NPU 利用率、DDR 带宽、load、SoC 温度、磁盘、网络、llama 进程，以及
@@ -686,21 +650,18 @@ Manager 进程内维护的资源最大值：
 
 ```bash
 curl -X POST "$MANAGER/api/v1/resources/max/reset" \
-  -H "Authorization: Bearer $TOKEN"
 ```
 
 聚合视图仍可使用：
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "$MANAGER/api/v1/dashboard"
+curl "$MANAGER/api/v1/dashboard"
 ```
 
 ### 8. 停止模型
 
 ```bash
 curl -X POST "$MANAGER/api/v1/models/<model-id>/stop" \
-  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"mode": "block", "timeout_seconds": 5}'
 ```
@@ -714,11 +675,9 @@ curl -X POST "$MANAGER/api/v1/models/<model-id>/stop" \
 ### 9. 查看任务日志与审计
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  "$MANAGER/api/v1/jobs/<job-id>/logs?lines=200"
+curl "$MANAGER/api/v1/jobs/<job-id>/logs?lines=200"
 
-curl -H "Authorization: Bearer $TOKEN" \
-  "$MANAGER/api/v1/audit"
+curl "$MANAGER/api/v1/audit"
 ```
 
 ## API 总览
@@ -726,7 +685,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 | Method | Path | 说明 |
 |---|---|---|
 | GET | `/health` | 公开健康检查、版本和模式 |
-| GET | `/api/v1/config` | 读取配置，不返回 token |
+| GET | `/api/v1/config` | 读取配置 |
 | PUT | `/api/v1/config` | 修改最大并行模型数 |
 | GET | `/api/v1/models` | 模型列表 |
 | GET | `/api/v1/models/{id}` | 模型详情和最近任务 |
@@ -765,8 +724,6 @@ curl -H "Authorization: Bearer $TOKEN" \
 
 ```bash
 ./scripts/package.sh
-
-AX_MODEL_MANAGER_TOKEN="$TOKEN" \
   ./scripts/regression.sh http://<board-ip>:18090
 ```
 
@@ -777,9 +734,9 @@ Release 包不包含 `.git`、`.venv`、`dist`、`.secrets` 和本地 fixture。
 
 ## 安全说明
 
-- Manager 控制 API 使用单一 Bearer token，适合调试和单机送测阶段。
-- token 保存在板端配置文件中，配置权限应为 `0600`。
-- 不要把 token、真实板卡 IP、密码或私有模型路径提交到 Git。
+- Manager 默认不启用鉴权，API 和 Web UI 直接访问，适合调试和单机送测阶段。
+- 请只在隔离或可信网络中暴露 `18090` 端口。
+- 不要把真实板卡 IP、密码或私有模型路径提交到 Git。
 - 浏览器 Web 上位机直连 Manager 时需要配置 `allowed_origins`。
 - 当前没有多用户、角色、租户和细粒度权限体系。
 - 生产暴露到不可信网络前，应增加 HTTPS、反向代理、审计和权限控制。
