@@ -867,6 +867,24 @@ function emptyHint(text) {
   return empty;
 }
 
+function registryEmptyState() {
+  const wrap = document.createElement('div');
+  wrap.className = 'message registry-empty';
+  const title = document.createElement('b');
+  title.textContent = '尚未配置内网模型仓库';
+  const text = document.createElement('p');
+  text.textContent = '在 config.json 中设置 registry_url，或联系管理员获取 ModelZoo 地址；配置后即可在这里安装、更新模型。';
+  const actions = document.createElement('div');
+  actions.className = 'model-actions';
+  const settings = document.createElement('button');
+  settings.className = 'small';
+  settings.textContent = '打开设置';
+  settings.onclick = () => switchTab('settings');
+  actions.append(settings);
+  wrap.append(title, text, actions);
+  return wrap;
+}
+
 function renderRegistry(models, registry, downloads) {
   const grid = $('registry-models');
   const statePill = $('registry-state');
@@ -879,7 +897,7 @@ function renderRegistry(models, registry, downloads) {
     statePill.textContent = '未配置';
     urlEl.textContent = '在 config.json 里设置 registry_url';
     syncedEl.textContent = '';
-    grid.replaceChildren(emptyHint('尚未配置内网模型仓库'));
+    grid.replaceChildren(registryEmptyState());
     return;
   }
 

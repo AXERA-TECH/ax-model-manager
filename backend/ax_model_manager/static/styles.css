@@ -305,6 +305,12 @@ code, pre, .mono {
 .registry-status { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
 .registry-url { font-family: var(--mono, monospace); font-size: 12px; opacity: 0.75; }
 .registry-hint { font-size: 12px; opacity: 0.6; }
+.registry-empty {
+  grid-column: 1 / -1;
+  padding: 18px;
+}
+.registry-empty b { display: block; margin-bottom: 6px; }
+.registry-empty p { margin: 0 0 10px; color: var(--muted); }
 .registry-progress { margin-top: 8px; }
 .registry-progress .bar {
   height: 6px;

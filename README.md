@@ -15,7 +15,7 @@ transient unit 拉起 llama-server，并提供任务状态、日志、审计和�
 也能在单板上发现、配置、启动、切换和停止模型服务
 ```
 
-![AXERA Model Manager Web Admin UI](assets/web-admin-ui-v2.png)
+![AXERA Model Manager Web Admin UI](assets/web-admin-overview-v2.png)
 
 ---
 
@@ -126,7 +126,14 @@ http://<board-ip>:18090/
 
 ---
 
-![Model Manager · 模型管理](assets/web-admin-models-v2.png)
+<p align="center">
+  <img src="assets/web-admin-models-v2.png" width="49%" alt="模型管理">
+  <img src="assets/web-admin-verify-v2.png" width="49%" alt="验证与 LiteWebUI">
+</p>
+<p align="center">
+  <img src="assets/web-admin-registry-v2.png" width="49%" alt="内网模型仓库">
+  <img src="assets/web-admin-settings-v2.png" width="49%" alt="设置">
+</p>
 
 ## Web Admin UI
 
