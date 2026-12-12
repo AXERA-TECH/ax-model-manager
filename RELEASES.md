@@ -1,5 +1,15 @@
 # Releases
 
+## 0.8.3 — 2026-12-12
+
+Security hardening, lifecycle locking, embedded memory bounds, and ops script fixes.
+
+- **安全与权限加固**：校验内网仓库 `model_id` / `revision` 与文件相对路径防止路径穿越；为 `/api/v1/downloads/{job_id}/pause|resume|cancel` 补齐 `require_control` 守卫；禁止覆盖正在运行的模型目录
+- **生命周期与稳定性**：新增 `lifecycle_lock` 串行化启停/切换/重启及端口分配，同步置 `stopping` 状态；修复 `process_backend="none"` 存在持久化任务时启动崩溃；修复单个畸形 `model.json` 导致扫描接口 500；运行时巡检支持自定义 `health_path`；阻塞路由改为线程池执行；修改 `model_root` 同步刷新 `DownloadEngine`
+- **嵌入式内存与资源防泄漏**：为 `JobStore`、`DownloadEngine`、`RegistryClient` 缓存与 `audit.jsonl` 增加容量上限及自动裁剪；修复 `FakeSubprocessManager` 日志 FD 泄漏
+- **下载器、前端与运维脚本修复**：修复下载 `cancel()` 清理暂停任务、`existing == item.size` 避免 416、并发与限速生效；修复前端仓库页最新下载任务被旧任务覆盖、启动弹窗 Profile 操作及 `image_gen` 强制启动；修复 `install.sh` `--with-litewebui` 参数拼写与 `ReadWritePaths`、`package.sh` 排除未跟踪目录、`rotate_logs.py` 先压缩后截断、`rollback.sh` 短名与预校验
+- 新增 11 项回归测试（共 111 个 pytest 用例）
+
 ## 0.8.2 — 2026-12-07
 
 Remove Manager bearer-token authentication.
