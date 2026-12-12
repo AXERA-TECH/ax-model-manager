@@ -133,7 +133,8 @@ def inspect_model_directory(
     result: ManifestResult = validate_manifest(manifest, model_dir)
     errors.extend(result.errors)
     warnings.extend(result.warnings)
-    artifacts = manifest.get("artifacts") if isinstance(manifest.get("artifacts"), dict) else {}
+    normalized = result.manifest if isinstance(result.manifest, dict) else {}
+    artifacts = normalized.get("artifacts") if isinstance(normalized.get("artifacts"), dict) else {}
     artifact_reports = _artifact_reports(model_dir, artifacts)
     for report in artifact_reports:
         errors.extend(report["errors"])
@@ -143,18 +144,26 @@ def inspect_model_directory(
         errors.append("artifact.binary is not executable")
 
     size_bytes, file_count = _directory_stats(model_dir)
-    model_id = manifest.get("id") or raw_relative_dir
+    model_id = normalized.get("id") or raw_relative_dir
     valid = not errors
-    runtime_type = str(manifest.get("runtime_type", "service"))
+    runtime_type = str(normalized.get("runtime_type", "service"))
     # axdiffusion packages carry an authoritative descriptor (axdiffusion.json);
     # the inferred template is deterministic and safe to start without a manual
     # manifest review. Other draft manifests still require confirmation.
     ready_to_start = valid and (source != "draft" or inferred_axdiffusion) and runtime_type != "task"
+    raw_api = normalized.get("api")
+    api_type = raw_api.get("type") if isinstance(raw_api, dict) else None
+    raw_profiles = normalized.get("profiles")
+    profile_names = list(raw_profiles.keys()) if isinstance(raw_profiles, dict) else []
+    raw_defaults = normalized.get("defaults")
+    defaults = raw_defaults if isinstance(raw_defaults, dict) else {}
+    raw_caps = normalized.get("capabilities")
+    capabilities = raw_caps if isinstance(raw_caps, list) else ["text"]
 
     return {
         "id": model_id,
-        "name": manifest.get("name") or raw_relative_dir,
-        "version": manifest.get("version") or "",
+        "name": normalized.get("name") or raw_relative_dir,
+        "version": normalized.get("version") or "",
         "state": "discovered",
         "directory": str(directory),
         "relative_directory": raw_relative_dir,
@@ -165,18 +174,18 @@ def inspect_model_directory(
         "valid": valid,
         "errors": sorted(set(errors)),
         "warnings": sorted(set(warnings)),
-        "capabilities": manifest.get("capabilities", ["text"]),
-        "api_type": (manifest.get("api") or {}).get("type"),
+        "capabilities": capabilities,
+        "api_type": api_type,
         "runtime_type": runtime_type,
-        "max_context": manifest.get("max_context"),
-        "defaults": manifest.get("defaults", {}),
-        "estimated_cmm_mb": manifest.get("estimated_cmm_mb"),
-        "profiles": list(manifest.get("profiles", {}).keys()),
+        "max_context": normalized.get("max_context"),
+        "defaults": defaults,
+        "estimated_cmm_mb": normalized.get("estimated_cmm_mb"),
+        "profiles": profile_names,
         "mtp_supported": _mtp_supported(model_dir),
         "size_bytes": size_bytes,
         "file_count": file_count,
         "artifacts": artifact_reports,
-        "manifest": manifest,
+        "manifest": normalized,
     }
 
 

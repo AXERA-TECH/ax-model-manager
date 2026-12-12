@@ -32,7 +32,7 @@ Options:
   --port NUMBER        manager port
   --no-tempmon         do not install the bundled tempmon agent
   --with-litewebui     install LiteWebUI from its GitHub release (latest)
-  --with-litewubui=V   install a specific LiteWebUI version
+  --with-litewebui=V   install a specific LiteWebUI version
   --litewebui-tarball P install LiteWebUI from a local tarball (offline)
   --litewebui-dir PATH install directory (default: /opt/litewebui)
   --litewebui-port N   static server port (default: 18100)
@@ -52,7 +52,7 @@ while [[ $# -gt 0 ]]; do
     --port) MANAGER_PORT="${2:?missing value}"; shift 2 ;;
     --no-tempmon) TEMPMON_INSTALL=0; shift ;;
     --with-litewebui) LITEWEBUI_INSTALL=1; shift ;;
-    --with-litewubui=*) LITEWEBUI_INSTALL=1; LITEWEBUI_VERSION="${1#*=}"; shift ;;
+    --with-litewebui=*) LITEWEBUI_INSTALL=1; LITEWEBUI_VERSION="${1#*=}"; shift ;;
     --litewebui-tarball) LITEWEBUI_INSTALL=1; LITEWEBUI_TARBALL="${2:?missing value}"; shift 2 ;;
     --litewebui-dir) LITEWEBUI_DIR="${2:?missing value}"; shift 2 ;;
     --litewebui-port) LITEWEBUI_PORT="${2:?missing value}"; shift 2 ;;
@@ -172,6 +172,7 @@ install_litewebui() {
         die "could not resolve the latest LiteWebUI release; use --with-litewebui=<version> or --litewebui-tarball"
       }
     fi
+    version="${version#v}"
     tarball="${tmp}/lite-webui-${version}.tar.gz"
     log "downloading LiteWebUI ${version}"
     curl -fsSL --retry 3 -o "${tarball}" \
@@ -292,7 +293,7 @@ TimeoutStopSec=20
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ReadWritePaths=${DATA_DIR} $(dirname "${CONFIG_PATH}") ${MODEL_ROOT}
+ReadWritePaths=${DATA_DIR} $(dirname "${CONFIG_PATH}") -${MODEL_ROOT}
 ProtectHome=read-only
 ProtectKernelTunables=true
 ProtectKernelModules=true

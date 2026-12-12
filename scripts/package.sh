@@ -12,9 +12,14 @@ tar -czf "${OUTPUT}" \
   --exclude='.venv' \
   --exclude='dist' \
   --exclude='docs-internal' \
+  --exclude='docs/user-guide' \
   --exclude='__pycache__' \
   --exclude='.pytest_cache' \
   --exclude='*.egg-info' \
+  --exclude='*.log' \
+  --exclude='.coverage' \
+  --exclude='htmlcov' \
+  --exclude='build' \
   --exclude='.secrets' \
   --exclude='fixtures/models/generated' \
   -C "$(dirname "${SOURCE_DIR}")" "$(basename "${SOURCE_DIR}")"

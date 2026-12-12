@@ -31,9 +31,13 @@ fi
 
 if [[ -z "${BACKUP}" ]]; then
   BACKUP="$(find "${BACKUP_ROOT}" -mindepth 1 -maxdepth 1 -type d -name 'upgrade-*' 2>/dev/null | sort | tail -n 1)"
+elif [[ "${BACKUP}" != */* && -d "${BACKUP_ROOT}/${BACKUP}" ]]; then
+  BACKUP="${BACKUP_ROOT}/${BACKUP}"
 fi
 [[ -n "${BACKUP}" ]] || die "no upgrade backup found"
 [[ -f "${BACKUP}/code.tar.gz" ]] || die "invalid backup: ${BACKUP}"
+[[ -f "${BACKUP}/config.json" ]] || die "invalid backup (missing config.json): ${BACKUP}"
+tar -tzf "${BACKUP}/code.tar.gz" >/dev/null || die "corrupt backup archive: ${BACKUP}/code.tar.gz"
 
 systemctl stop "${SERVICE_NAME}.service" "${ROTATE_TIMER_NAME}" "${ROTATE_SERVICE_NAME}.service" \
   >/dev/null 2>&1 || true
@@ -69,7 +73,7 @@ fi
 MANAGER_PORT="$(python3 - "${CONFIG_PATH}" <<'PY'
 import json
 import sys
-print(json.load(open(sys.argv[1], encoding="utf-8"))["manager_port"])
+print(json.load(open(sys.argv[1], encoding="utf-8")).get("manager_port", 18090))
 PY
 )"
 for _ in $(seq 1 30); do

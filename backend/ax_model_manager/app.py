@@ -319,6 +319,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "max_reset_at": None,
         "sample_count": 0,
     }
+    app.state.lifecycle_lock = threading.Lock()
+    app.state.audit_lock = threading.Lock()
 
     def failure_code(message: str | None) -> str:
         text = str(message or "").lower()
@@ -588,6 +590,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         "active_runtime_count": len(active_runtimes),
                     },
                 )
+            if candidate != current_root and app.state.downloads.has_active_jobs():
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "message": "pause or cancel active downloads before changing model_root",
+                    },
+                )
             new_model_root = candidate
 
         config_path = Path(app.state.settings.config_path)
@@ -620,6 +629,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if body.max_running_models is not None:
             replacements["max_running_models"] = body.max_running_models
         app.state.settings = replace(app.state.settings, **replacements)
+        app.state.downloads.update_settings(app.state.settings)
         audit(
             request,
             "config_updated",
@@ -649,10 +659,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         override_dir = Path(app.state.settings.data_dir) / "models"
         override_dir.mkdir(parents=True, exist_ok=True)
         override_path = override_dir / f"{record['relative_directory']}.json"
-        override_path.write_text(
+        temporary = override_path.with_suffix(".json.tmp")
+        temporary.write_text(
             json.dumps(record["manifest"], ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+        os.replace(temporary, override_path)
         invalidate_scan_cache()
         audit(request, "manifest_confirmed", model=model_id, path=str(override_path))
         updated = find_model(model_id)
@@ -675,10 +687,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         override_dir = Path(app.state.settings.data_dir) / "models"
         override_dir.mkdir(parents=True, exist_ok=True)
         override_path = override_dir / f"{record['relative_directory']}.json"
-        override_path.write_text(
+        temporary = override_path.with_suffix(".json.tmp")
+        temporary.write_text(
             json.dumps(result.manifest, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+        os.replace(temporary, override_path)
         invalidate_scan_cache()
         updated = find_model(str(record["id"]))
         audit(request, action, model=record["id"], profile_path=str(override_path))
@@ -828,8 +842,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         path = request.app.state.settings.data_dir / "audit.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {"at": time.time(), "action": action, **values}
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+        line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
+        with request.app.state.audit_lock:
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(line)
+            try:
+                if path.stat().st_size > 5 * 1024 * 1024:
+                    with path.open("rb") as handle:
+                        handle.seek(-1024 * 1024, 2)
+                        tail = handle.read().decode("utf-8", errors="replace").splitlines()[-2000:]
+                    tmp = path.with_suffix(".jsonl.tmp")
+                    tmp.write_text("\n".join(tail) + ("\n" if tail else ""), encoding="utf-8")
+                    os.replace(tmp, path)
+            except OSError:
+                pass
 
     def allocate_port(
         request: Request,
@@ -1045,6 +1071,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return result
 
     def refresh_runtime_job(job: Job) -> None:
+        if app.state.process_manager is None:
+            return
         if not job.runtime_id:
             app.state.jobs.update(
                 job,
@@ -1065,8 +1093,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return
         if job.state == "stopping":
             return
+        health_path = job.health_path or "/health"
         try:
-            health = get_runtime_json(job.port, "/health", timeout=0.3) if job.port else None
+            health = get_runtime_json(job.port, health_path, timeout=0.3) if job.port else None
         except Exception:
             health = None
         if health and health.get("status") == "ok":
@@ -1090,7 +1119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.jobs.update(job, state="loading")
 
     def runtime_orphans() -> list[dict[str, Any]]:
-        if not hasattr(app.state.process_manager, "list_runtimes"):
+        if app.state.process_manager is None or not hasattr(app.state.process_manager, "list_runtimes"):
             return []
         active_runtime_ids = {
             job.runtime_id
@@ -1350,6 +1379,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         jobs = request.app.state.jobs
         handle: RuntimeHandle | None = None
         try:
+            if job.state in {"stopping", "stopped"}:
+                return
             spec = build_process_spec(
                 request,
                 job,
@@ -1358,7 +1389,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 overrides or {},
                 debug_busy,
             )
+            if job.state in {"stopping", "stopped"}:
+                return
             handle = request.app.state.process_manager.start(spec)
+            if job.state in {"stopping", "stopped"}:
+                try:
+                    request.app.state.process_manager.stop(handle, timeout=5.0)
+                except Exception:
+                    pass
+                return
             jobs.update(
                 job,
                 pid=handle.pid,
@@ -1374,13 +1413,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 or 600
             )
             deadline = time.monotonic() + timeout
-            health_path = (record["manifest"].get("launch") or {}).get("health_path", "/health")
+            health_path = job.health_path or (record["manifest"].get("launch") or {}).get("health_path", "/health")
             while time.monotonic() < deadline:
+                if job.state in {"stopping", "stopped"}:
+                    return
                 if not request.app.state.process_manager.is_alive(handle):
+                    if job.state in {"stopping", "stopped"}:
+                        return
                     raise RuntimeError("runtime exited before becoming ready")
                 try:
                     health = get_runtime_json(job.port, health_path, timeout=0.2)
                     if health.get("status") == "ok":
+                        if job.state in {"stopping", "stopped"}:
+                            return
                         try:
                             model_list = get_runtime_json(job.port, "/v1/models")
                             advertised_models = [
@@ -1390,6 +1435,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             ]
                         except Exception:
                             advertised_models = []
+                        if job.state in {"stopping", "stopped"}:
+                            return
                         jobs.update(
                             job,
                             state="running",
@@ -1400,8 +1447,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         return
                 except Exception:
                     time.sleep(0.05)
+            if job.state in {"stopping", "stopped"}:
+                return
             raise TimeoutError(f"runtime did not become ready within {timeout:g} seconds")
         except Exception as exc:
+            if job.state in {"stopping", "stopped"}:
+                return
             code = failure_code(str(exc))
             if handle is not None:
                 try:
@@ -1436,37 +1487,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if body.debug_busy and request.app.state.settings.process_backend != "fake-subprocess":
             raise HTTPException(status_code=400, detail="debug_busy is only available with fake-subprocess")
 
-        if any(
-            job.model_id == model_id and job.state == "stopping"
-            for job in request.app.state.jobs.active()
-        ):
-            raise HTTPException(status_code=409, detail="model is stopping")
-        existing = request.app.state.jobs.active_for_model(model_id)
-        if existing:
-            return existing
-        resource_preflight(request, force=body.force)
-        ignore = ignore_job_ids or set()
-        active = [
-            job for job in request.app.state.jobs.active()
-            if job.id not in ignore and job.action == "start"
-        ]
-        if len(active) >= request.app.state.settings.max_running_models and not body.force:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "message": "model limit reached",
-                    "limit": request.app.state.settings.max_running_models,
-                    "override_available": True,
-                    "active_jobs": [item.public() for item in active],
-                },
-            )
-
         launch = record["manifest"].get("launch") or {}
         default_port = launch.get("default_port")
+        health_path = str(launch.get("health_path") or "/health")
         profile_config = profiles[body.profile]
         effective_mtp = body.mtp if body.mtp is not None else bool(profile_config.get("mtp"))
-        # Validate before creating the job so a rejected request does not leave
-        # an orphan "starting" job behind.
         if effective_mtp and not record.get("mtp_supported", False):
             raise HTTPException(
                 status_code=400,
@@ -1475,15 +1500,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "hint": "disable MTP or use a package that ships an mtp kernel",
                 },
             )
-        port = allocate_port(
-            request,
-            body.port or default_port,
-            allow_outside_range=bool(body.port is None and default_port),
-        )
-        job = request.app.state.jobs.create("start", model_id, "starting")
-        request.app.state.jobs.update(
-            job, port=port, profile=body.profile, mtp=effective_mtp
-        )
+
+        with request.app.state.lifecycle_lock:
+            if any(
+                job.model_id == model_id and job.state == "stopping"
+                for job in request.app.state.jobs.active()
+            ):
+                raise HTTPException(status_code=409, detail="model is stopping")
+            existing = request.app.state.jobs.active_for_model(model_id)
+            if existing:
+                return existing
+            resource_preflight(request, force=body.force)
+            ignore = ignore_job_ids or set()
+            active = [
+                job for job in request.app.state.jobs.active()
+                if job.id not in ignore and job.action == "start"
+            ]
+            if len(active) >= request.app.state.settings.max_running_models and not body.force:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "message": "model limit reached",
+                        "limit": request.app.state.settings.max_running_models,
+                        "override_available": True,
+                        "active_jobs": [item.public() for item in active],
+                    },
+                )
+            port = allocate_port(
+                request,
+                body.port or default_port,
+                allow_outside_range=bool(body.port is None and default_port),
+            )
+            job = request.app.state.jobs.create("start", model_id, "starting")
+            request.app.state.jobs.update(
+                job,
+                port=port,
+                profile=body.profile,
+                mtp=effective_mtp,
+                health_path=health_path,
+            )
+
         audit(
             request,
             "start_requested",
@@ -1509,7 +1565,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/models/{model_id}/start",
         dependencies=[Depends(require_control)],
     )
-    async def start_model(model_id: str, body: StartRequest, request: Request) -> dict[str, Any]:
+    def start_model(model_id: str, body: StartRequest, request: Request) -> dict[str, Any]:
         record = find_model(model_id)
         existing = request.app.state.jobs.active_for_model(model_id)
         if existing:
@@ -1518,18 +1574,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"job": job.public(), "existing": False}
 
     @app.get("/api/v1/litewebui")
-    async def litewebui() -> dict[str, Any]:
+    def litewebui() -> dict[str, Any]:
         return litewebui_status()
 
     @app.get("/api/v1/registry")
-    async def registry_info() -> dict[str, Any]:
+    def registry_info() -> dict[str, Any]:
         registry = app.state.registry
         info = registry.info()
         info["jobs"] = [job.public() for job in app.state.downloads.list()]
         return info
 
     @app.get("/api/v1/registry/models")
-    async def registry_models() -> dict[str, Any]:
+    def registry_models() -> dict[str, Any]:
         try:
             records = cached_scan_models(
                 Path(app.state.settings.model_root),
@@ -1546,7 +1602,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.post("/api/v1/registry/refresh")
-    async def registry_refresh() -> dict[str, Any]:
+    def registry_refresh() -> dict[str, Any]:
         app.state.registry.refresh()
         return app.state.registry.info()
 
@@ -1554,7 +1610,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/registry/models/{model_id}/install",
         dependencies=[Depends(require_control)],
     )
-    async def registry_install(model_id: str) -> dict[str, Any]:
+    def registry_install(model_id: str) -> dict[str, Any]:
         if not is_safe_registry_id(model_id):
             raise HTTPException(status_code=400, detail="invalid model id")
         if not app.state.registry.configured:
@@ -1562,43 +1618,71 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         entry = app.state.registry.entry(model_id)
         if entry is None:
             raise HTTPException(status_code=404, detail=f"model not in registry: {model_id}")
+        # Prevent overwriting a model directory while that model is actively running.
+        active_start_ids = {
+            job.model_id for job in app.state.jobs.active() if job.action == "start"
+        }
+        if model_id in active_start_ids:
+            raise HTTPException(status_code=409, detail=f"stop running model before reinstalling: {model_id}")
+        try:
+            records = cached_scan_models(
+                Path(app.state.settings.model_root),
+                Path(app.state.settings.data_dir) / "models",
+            )
+            for rec in records:
+                if rec.get("relative_directory") == model_id and rec.get("id") in active_start_ids:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"stop running model before reinstalling: {rec.get('id')}",
+                    )
+        except ModelRootError:
+            pass
         job = app.state.downloads.submit(model_id, str(entry.get("revision") or ""))
         return {"job": job.public()}
 
     @app.get("/api/v1/downloads")
-    async def downloads() -> dict[str, Any]:
+    def downloads() -> dict[str, Any]:
         return {"jobs": [job.public() for job in app.state.downloads.list()]}
 
     @app.get("/api/v1/downloads/{job_id}")
-    async def download_job(job_id: str) -> dict[str, Any]:
+    def download_job(job_id: str) -> dict[str, Any]:
         job = app.state.downloads.get(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
         return job.public()
 
-    @app.post("/api/v1/downloads/{job_id}/pause")
-    async def download_pause(job_id: str) -> dict[str, Any]:
+    @app.post(
+        "/api/v1/downloads/{job_id}/pause",
+        dependencies=[Depends(require_control)],
+    )
+    def download_pause(job_id: str) -> dict[str, Any]:
         job = app.state.downloads.pause(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
         return job.public()
 
-    @app.post("/api/v1/downloads/{job_id}/resume")
-    async def download_resume(job_id: str) -> dict[str, Any]:
+    @app.post(
+        "/api/v1/downloads/{job_id}/resume",
+        dependencies=[Depends(require_control)],
+    )
+    def download_resume(job_id: str) -> dict[str, Any]:
         job = app.state.downloads.resume(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
         return job.public()
 
-    @app.post("/api/v1/downloads/{job_id}/cancel")
-    async def download_cancel(job_id: str) -> dict[str, Any]:
+    @app.post(
+        "/api/v1/downloads/{job_id}/cancel",
+        dependencies=[Depends(require_control)],
+    )
+    def download_cancel(job_id: str) -> dict[str, Any]:
         job = app.state.downloads.cancel(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail=f"download job not found: {job_id}")
         return job.public()
 
     @app.get("/api/v1/runtimes")
-    async def runtimes(request: Request) -> dict[str, Any]:
+    def runtimes(request: Request) -> dict[str, Any]:
         reconciliation = reconcile_runtime_state()
         request.app.state.runtime_reconciliation = reconciliation
         return reconciliation
@@ -1607,7 +1691,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/runtimes/{runtime_id}/adopt",
         dependencies=[Depends(require_control)],
     )
-    async def adopt_runtime(runtime_id: str, request: Request) -> dict[str, Any]:
+    def adopt_runtime(runtime_id: str, request: Request) -> dict[str, Any]:
         orphan = next(
             (item for item in runtime_orphans() if item["runtime_id"] == runtime_id),
             None,
@@ -1619,7 +1703,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             Path(request.app.state.settings.model_root),
             Path(request.app.state.settings.data_dir) / "models",
         )
-        record = next((item for item in records if str(item["directory"]) in command), None)
+        def _dir_matches(directory: str) -> bool:
+            if not directory:
+                return False
+            return bool(re.search(rf"(?:^|[\s=:\"\']){re.escape(directory)}(?:$|[\s/:\"\'])", command))
+
+        record = next((item for item in records if _dir_matches(str(item["directory"]))), None)
         if not record:
             raise HTTPException(
                 status_code=409,
@@ -1657,7 +1746,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/runtimes/{runtime_id}/stop",
         dependencies=[Depends(require_control)],
     )
-    async def stop_runtime(runtime_id: str, request: Request) -> dict[str, Any]:
+    def stop_runtime(runtime_id: str, request: Request) -> dict[str, Any]:
         orphan = next(
             (item for item in runtime_orphans() if item["runtime_id"] == runtime_id),
             None,
@@ -1729,22 +1818,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/v1/audit")
-    async def audit_records(request: Request, limit: int = Query(default=100, ge=1, le=1000)) -> dict[str, Any]:
+    def audit_records(request: Request, limit: int = Query(default=100, ge=1, le=1000)) -> dict[str, Any]:
         path = request.app.state.settings.data_dir / "audit.jsonl"
         rows: list[dict[str, Any]] = []
         if path.is_file():
-            with path.open("r", encoding="utf-8", errors="replace") as handle:
-                for line in handle:
-                    try:
-                        value = json.loads(line)
-                        if isinstance(value, dict):
-                            rows.append(value)
-                    except json.JSONDecodeError:
-                        continue
+            with path.open("rb") as handle:
+                size = path.stat().st_size
+                if size > 2 * 1024 * 1024:
+                    handle.seek(-2 * 1024 * 1024, 2)
+                raw = handle.read().decode("utf-8", errors="replace")
+            for line in raw.splitlines():
+                try:
+                    value = json.loads(line)
+                    if isinstance(value, dict):
+                        rows.append(value)
+                except json.JSONDecodeError:
+                    continue
         return {"records": rows[-limit:]}
 
     @app.get("/api/v1/dashboard")
-    async def dashboard(request: Request) -> dict[str, Any]:
+    def dashboard(request: Request) -> dict[str, Any]:
         try:
             records = cached_scan_models(
                 Path(request.app.state.settings.model_root),
@@ -1779,11 +1872,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.get("/api/v1/resources")
-    async def resources(request: Request) -> dict[str, Any]:
+    def resources(request: Request) -> dict[str, Any]:
         return sample_resources(request)
 
     @app.get("/api/v1/resources/public", include_in_schema=False)
-    async def public_resources(request: Request) -> JSONResponse:
+    def public_resources(request: Request) -> JSONResponse:
         """CORS-enabled read-only snapshot for the embedded LiteWebUI status strip."""
         current = sample_resources(request)["current"]
         cpu = current.get("cpu") if isinstance(current.get("cpu"), dict) else {}
@@ -1824,22 +1917,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/models/{model_id}/stop",
         dependencies=[Depends(require_control)],
     )
-    async def stop_model(model_id: str, body: StopRequest, request: Request) -> dict[str, Any]:
-        candidates = [
-            job for job in request.app.state.jobs.active()
-            if job.model_id == model_id and job.state in {"starting", "loading", "running"}
-        ]
-        if not candidates:
-            raise HTTPException(status_code=409, detail=f"no running model: {model_id}")
-        runtime = candidates[0]
-        busy = runtime_is_busy(runtime)
-        if busy and not body.force:
-            raise HTTPException(
-                status_code=409,
-                detail={"error": "model_in_use", "message": "slot is processing"},
-            )
-
-        stop_job = request.app.state.jobs.create("stop", model_id, "stopping")
+    def stop_model(model_id: str, body: StopRequest, request: Request) -> dict[str, Any]:
+        with request.app.state.lifecycle_lock:
+            candidates = [
+                job for job in request.app.state.jobs.active()
+                if job.action == "start"
+                and job.model_id == model_id
+                and job.state in {"starting", "loading", "running"}
+            ]
+            if not candidates:
+                raise HTTPException(status_code=409, detail=f"no running model: {model_id}")
+            runtime = candidates[0]
+            busy = runtime_is_busy(runtime)
+            if busy and not body.force:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"error": "model_in_use", "message": "slot is processing"},
+                )
+            request.app.state.jobs.update(runtime, state="stopping")
+            stop_job = request.app.state.jobs.create("stop", model_id, "stopping")
         audit(
             request,
             "stop_requested",
@@ -1850,11 +1946,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
         def stop_worker() -> None:
-            request.app.state.jobs.update(runtime, state="stopping")
-            exit_code = request.app.state.process_manager.stop(
-                RuntimeHandle(runtime_id=runtime.runtime_id or "", pid=runtime.pid),
-                timeout=float(body.timeout_seconds),
-            )
+            exit_code = None
+            if runtime.runtime_id or runtime.pid:
+                exit_code = request.app.state.process_manager.stop(
+                    RuntimeHandle(runtime_id=runtime.runtime_id or "", pid=runtime.pid),
+                    timeout=float(body.timeout_seconds),
+                )
             request.app.state.jobs.update(runtime, state="stopped", exit_code=exit_code)
             request.app.state.jobs.update(stop_job, state="stopped", exit_code=exit_code)
             request.app.state.jobs.reconcile_composite_jobs()
@@ -1873,7 +1970,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/models/{model_id}/restart",
         dependencies=[Depends(require_control)],
     )
-    async def restart_model(model_id: str, body: RestartRequest, request: Request) -> dict[str, Any]:
+    def restart_model(model_id: str, body: RestartRequest, request: Request) -> dict[str, Any]:
         record = find_model(model_id)
         profiles = record["manifest"].get("profiles", {})
         if not record["ready_to_start"]:
@@ -1884,18 +1981,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if body.profile not in profiles:
             raise HTTPException(status_code=400, detail=f"profile not found: {body.profile}")
 
-        runtime = request.app.state.jobs.active_for_model(model_id)
-        if not runtime:
-            raise HTTPException(status_code=409, detail=f"no running model: {model_id}")
-
-        busy = runtime_is_busy(runtime)
-        if busy and not body.force:
-            raise HTTPException(
-                status_code=409,
-                detail={"error": "model_in_use", "message": "slot is processing"},
-            )
-
-        restart_job = request.app.state.jobs.create("restart", model_id, "stopping")
+        with request.app.state.lifecycle_lock:
+            runtime = request.app.state.jobs.active_for_model(model_id)
+            if not runtime:
+                raise HTTPException(status_code=409, detail=f"no running model: {model_id}")
+            busy = runtime_is_busy(runtime)
+            if busy and not body.force:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"error": "model_in_use", "message": "slot is processing"},
+                )
+            request.app.state.jobs.update(runtime, state="stopping")
+            restart_job = request.app.state.jobs.create("restart", model_id, "stopping")
         audit(
             request,
             "restart_requested",
@@ -1908,11 +2005,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         def restart_worker() -> None:
             jobs = request.app.state.jobs
             try:
-                jobs.update(runtime, state="stopping")
-                exit_code = request.app.state.process_manager.stop(
-                    RuntimeHandle(runtime_id=runtime.runtime_id or "", pid=runtime.pid),
-                    timeout=float(body.stop_timeout_seconds),
-                )
+                exit_code = None
+                if runtime.runtime_id or runtime.pid:
+                    exit_code = request.app.state.process_manager.stop(
+                        RuntimeHandle(runtime_id=runtime.runtime_id or "", pid=runtime.pid),
+                        timeout=float(body.stop_timeout_seconds),
+                    )
                 jobs.update(runtime, state="stopped", exit_code=exit_code)
                 jobs.update(restart_job, state="starting")
 
@@ -1952,6 +2050,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             error=current.error,
                         )
                         return
+                    if current.state in {"stopping", "stopped"}:
+                        jobs.update(restart_job, state="stopped")
+                        return
                     time.sleep(0.1)
                 jobs.update(restart_job, state="failed", error="restart timeout")
             except Exception as exc:
@@ -1965,7 +2066,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/api/v1/models/{model_id}/switch-to",
         dependencies=[Depends(require_control)],
     )
-    async def switch_model(model_id: str, body: SwitchRequest, request: Request) -> dict[str, Any]:
+    def switch_model(model_id: str, body: SwitchRequest, request: Request) -> dict[str, Any]:
         # Validate the complete target before touching the currently healthy runtime.
         target = find_model(model_id)
         profiles = target["manifest"].get("profiles", {})
@@ -1977,29 +2078,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if body.profile not in profiles:
             raise HTTPException(status_code=400, detail=f"profile not found: {body.profile}")
 
-        runtimes = [
-            job for job in request.app.state.jobs.active()
-            if job.action == "start" and job.state in {"starting", "loading", "running"}
-        ]
-        if any(job.model_id == model_id for job in runtimes):
-            existing = request.app.state.jobs.active_for_model(model_id)
-            return {"job": existing.public() if existing else None, "existing": True}
+        with request.app.state.lifecycle_lock:
+            runtimes = [
+                job for job in request.app.state.jobs.active()
+                if job.action == "start" and job.state in {"starting", "loading", "running"}
+            ]
+            if any(job.model_id == model_id for job in runtimes):
+                existing = request.app.state.jobs.active_for_model(model_id)
+                return {"job": existing.public() if existing else None, "existing": True}
 
-        busy_runtime = None
-        for runtime in runtimes:
-            if runtime_is_busy(runtime):
-                busy_runtime = runtime
-                break
-        if busy_runtime and not body.force:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error": "model_in_use",
-                    "message": f"current model {busy_runtime.model_id} has a processing slot",
-                },
-            )
-
-        switch_job = request.app.state.jobs.create("switch", model_id, "stopping")
+            busy_runtime = None
+            for runtime in runtimes:
+                if runtime_is_busy(runtime):
+                    busy_runtime = runtime
+                    break
+            if busy_runtime and not body.force:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "model_in_use",
+                        "message": f"current model {busy_runtime.model_id} has a processing slot",
+                    },
+                )
+            for runtime in runtimes:
+                request.app.state.jobs.update(runtime, state="stopping")
+            switch_job = request.app.state.jobs.create("switch", model_id, "stopping")
         audit(
             request,
             "switch_requested",
@@ -2013,11 +2116,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             jobs = request.app.state.jobs
             try:
                 for runtime in runtimes:
-                    jobs.update(runtime, state="stopping")
-                    exit_code = request.app.state.process_manager.stop(
-                        RuntimeHandle(runtime_id=runtime.runtime_id or "", pid=runtime.pid),
-                        timeout=float(body.stop_timeout_seconds),
-                    )
+                    exit_code = None
+                    if runtime.runtime_id or runtime.pid:
+                        exit_code = request.app.state.process_manager.stop(
+                            RuntimeHandle(runtime_id=runtime.runtime_id or "", pid=runtime.pid),
+                            timeout=float(body.stop_timeout_seconds),
+                        )
                     jobs.update(runtime, state="stopped", exit_code=exit_code)
 
                 jobs.update(switch_job, state="starting")
@@ -2046,6 +2150,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             job=switch_job.id,
                             error=current.error,
                         )
+                        return
+                    if current.state in {"stopping", "stopped"}:
+                        jobs.update(switch_job, state="stopped")
                         return
                     time.sleep(0.1)
                 jobs.update(switch_job, state="failed", error="switch timeout")

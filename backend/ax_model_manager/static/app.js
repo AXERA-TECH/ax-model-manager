@@ -784,7 +784,7 @@ function renderModels(models, config = {}) {
           ? (activeCount >= modelLimit ? '强制启动' : '启动')
           : (activeCount >= modelLimit ? '强制启动…' : '启动…');
         start.onclick = () => (isImageGen
-          ? startImageGen(model)
+          ? startImageGen(model, 'start', activeCount >= modelLimit)
           : openLaunchDialog(model, 'start'));
         actions.append(start);
       }
@@ -912,7 +912,10 @@ function renderRegistry(models, registry, downloads) {
     : '';
 
   const filter = $('registry-filter')?.value || '';
-  const jobsByModel = new Map((downloads || []).map(job => [job.model, job]));
+  const jobsByModel = new Map();
+  for (const job of downloads || []) {
+    if (!jobsByModel.has(job.model)) jobsByModel.set(job.model, job);
+  }
   const rows = (models || []).filter(model => !filter || model.status === filter);
   grid.replaceChildren();
 
@@ -1001,40 +1004,42 @@ function renderRegistry(models, registry, downloads) {
     const actions = document.createElement('div');
     actions.className = 'model-actions';
     const busy = job && ['queued', 'downloading', 'verifying', 'installing'].includes(job.state);
-    if (busy) {
-      const pause = document.createElement('button');
-      pause.className = 'small';
-      pause.textContent = '暂停';
-      pause.onclick = () => registryJob(job.job_id, 'pause');
-      const cancel = document.createElement('button');
-      cancel.className = 'small';
-      cancel.textContent = '取消';
-      cancel.onclick = () => registryJob(job.job_id, 'cancel');
-      actions.append(pause, cancel);
-    } else if (job && job.state === 'paused') {
-      const resume = document.createElement('button');
-      resume.className = 'small primary';
-      resume.textContent = '继续';
-      resume.onclick = () => registryJob(job.job_id, 'resume');
-      const cancel = document.createElement('button');
-      cancel.className = 'small';
-      cancel.textContent = '取消';
-      cancel.onclick = () => registryJob(job.job_id, 'cancel');
-      actions.append(resume, cancel);
-    } else if (job && job.state === 'failed') {
-      const retry = document.createElement('button');
-      retry.className = 'small primary';
-      retry.textContent = '重试';
-      retry.onclick = () => registryJob(job.job_id, 'resume');
-      actions.append(retry);
-    } else if (model.status === 'outdated' || model.status === 'not_installed'
-               || model.status === 'untracked') {
-      const install = document.createElement('button');
-      install.className = 'small primary';
-      install.textContent = model.status === 'outdated' ? '更新到最新'
-        : (model.status === 'untracked' ? '检查更新' : '安装');
-      install.onclick = () => registryInstall(model.id);
-      actions.append(install);
+    if (controlEnabled) {
+      if (busy) {
+        const pause = document.createElement('button');
+        pause.className = 'small';
+        pause.textContent = '暂停';
+        pause.onclick = () => registryJob(job.job_id, 'pause');
+        const cancel = document.createElement('button');
+        cancel.className = 'small';
+        cancel.textContent = '取消';
+        cancel.onclick = () => registryJob(job.job_id, 'cancel');
+        actions.append(pause, cancel);
+      } else if (job && job.state === 'paused') {
+        const resume = document.createElement('button');
+        resume.className = 'small primary';
+        resume.textContent = '继续';
+        resume.onclick = () => registryJob(job.job_id, 'resume');
+        const cancel = document.createElement('button');
+        cancel.className = 'small';
+        cancel.textContent = '取消';
+        cancel.onclick = () => registryJob(job.job_id, 'cancel');
+        actions.append(resume, cancel);
+      } else if (job && job.state === 'failed') {
+        const retry = document.createElement('button');
+        retry.className = 'small primary';
+        retry.textContent = '重试';
+        retry.onclick = () => registryJob(job.job_id, 'resume');
+        actions.append(retry);
+      } else if (model.status === 'outdated' || model.status === 'not_installed'
+                 || model.status === 'untracked') {
+        const install = document.createElement('button');
+        install.className = 'small primary';
+        install.textContent = model.status === 'outdated' ? '更新到最新'
+          : (model.status === 'untracked' ? '检查更新' : '安装');
+        install.onclick = () => registryInstall(model.id);
+        actions.append(install);
+      }
     }
     if (actions.children.length) card.append(actions);
     grid.append(card);
@@ -1121,7 +1126,11 @@ function renderAudit(records) {
   }
 }
 
+let refreshInFlight = false;
+
 async function refresh() {
+  if (refreshInFlight) return;
+  refreshInFlight = true;
   try {
     const [dashboard, models, jobs, audit, registryPayload] = await Promise.all([
       api('/api/v1/dashboard'),
@@ -1190,6 +1199,8 @@ async function refresh() {
       topStatus.textContent = '连接中断';
     }
     showAlert(error.message);
+  } finally {
+    refreshInFlight = false;
   }
 }
 
@@ -1427,25 +1438,30 @@ async function control(path, body) {
   }
 }
 
+function finiteNumber(value, fallback) {
+  if (value === '' || value === null || value === undefined) return fallback;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
 function currentSamplingPayload() {
   return {
-    temperature: Number($('temperature').value) || 0,
-    top_k: Number($('top-k').value) || 0,
-    top_p: Number($('top-p').value) || 1,
-    min_p: Number($('min-p').value) || 0,
-    repeat_last_n: Number($('repeat-last-n').value) || 0,
-    repeat_penalty: Number($('repeat-penalty').value) || 1,
-    presence_penalty: Number($('presence-penalty').value) || 0,
-    frequency_penalty: Number($('frequency-penalty').value) || 0,
+    temperature: finiteNumber($('temperature').value, 0),
+    top_k: finiteNumber($('top-k').value, 0),
+    top_p: finiteNumber($('top-p').value, 1),
+    min_p: finiteNumber($('min-p').value, 0),
+    repeat_last_n: finiteNumber($('repeat-last-n').value, 0),
+    repeat_penalty: finiteNumber($('repeat-penalty').value, 1),
+    presence_penalty: finiteNumber($('presence-penalty').value, 0),
+    frequency_penalty: finiteNumber($('frequency-penalty').value, 0),
   };
 }
 
 function currentLaunchPayload() {
+  const ctxVal = finiteNumber($('context').value, 32768);
   return {
     profile: $('profile').value || 'default',
-    context: CONTEXT_OPTIONS.includes(Number($('context').value))
-      ? Number($('context').value)
-      : 32768,
+    context: ctxVal > 0 ? ctxVal : 32768,
     batch: $('batch').value === '' ? null : Number($('batch').value),
     ubatch: $('ubatch').value === '' ? null : Number($('ubatch').value),
     cache_ram: $('cache-ram').value === '' ? null : Number($('cache-ram').value),
@@ -1459,26 +1475,36 @@ function currentLaunchPayload() {
 }
 
 function stopModel(id) {
-  control(`/api/v1/models/${id}/stop`, { timeout_seconds: 15 });
+  control(`/api/v1/models/${encodeURIComponent(id)}/stop`, { timeout_seconds: 15 });
 }
 
 // Image-generation runtimes carry a fixed launch template, so they are
 // started directly with their default profile instead of the LLM dialog.
-function startImageGen(model, mode = 'start') {
+function startImageGen(model, mode = 'start', force = false) {
+  const encoded = encodeURIComponent(model.id);
   const endpoint = mode === 'switch'
-    ? `/api/v1/models/${model.id}/switch-to`
+    ? `/api/v1/models/${encoded}/switch-to`
     : mode === 'restart'
-      ? `/api/v1/models/${model.id}/restart`
-      : `/api/v1/models/${model.id}/start`;
-  control(endpoint, { profile: 'default' });
+      ? `/api/v1/models/${encoded}/restart`
+      : `/api/v1/models/${encoded}/start`;
+  const payload = { profile: 'default' };
+  if (mode === 'start' && force) payload.force = true;
+  control(endpoint, payload);
 }
 
 function applyLaunchProfile(name) {
   const profile = launchManifest?.profiles?.[name] || {};
   const configuredContext = Number(profile.context);
-  const context = Number.isFinite(configuredContext)
-    ? (CONTEXT_OPTIONS.includes(configuredContext) ? configuredContext : 32768)
+  const context = Number.isFinite(configuredContext) && configuredContext > 0
+    ? configuredContext
     : 32768;
+  const ctxSelect = $('context');
+  if (ctxSelect && !Array.from(ctxSelect.options).some(opt => Number(opt.value) === context)) {
+    const customOpt = document.createElement('option');
+    customOpt.value = String(context);
+    customOpt.textContent = `${context} (manifest)`;
+    ctxSelect.append(customOpt);
+  }
   $('context').value = String(context);
   $('batch').value = profile.batch ?? '';
   $('ubatch').value = profile.ubatch ?? '';
@@ -1555,7 +1581,7 @@ async function openLaunchDialog(model, mode = 'start') {
     }
     profileSelect.value = model.profiles?.includes('default') ? 'default' : profileSelect.firstElementChild?.value;
     applyLaunchProfile(profileSelect.value);
-    $('launch-dialog').showModal();
+    if (!$('launch-dialog').open) $('launch-dialog').showModal();
   } catch (error) {
     showAlert(error.message);
   }
@@ -1604,23 +1630,42 @@ async function duplicateLaunchProfile() {
   if (!launchModel) return;
   const target = $('new-profile-name').value.trim();
   if (!target) return showAlert('请先输入新的 Profile 名称。');
-  await control(
-    `/api/v1/models/${launchModel.id}/profiles/${$('profile').value}/duplicate`,
-    { target },
-  );
-  launchModel = { ...launchModel, profiles: [...new Set([...(launchModel.profiles || []), target])] };
-  $('new-profile-name').value = '';
-  await openLaunchDialog(launchModel, launchMode);
-  $('profile').value = target;
-  applyLaunchProfile(target);
+  try {
+    const modelEnc = encodeURIComponent(launchModel.id);
+    const profEnc = encodeURIComponent($('profile').value);
+    await api(`/api/v1/models/${modelEnc}/profiles/${profEnc}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify({ target }),
+    });
+    clearAlert();
+    launchModel = { ...launchModel, profiles: [...new Set([...(launchModel.profiles || []), target])] };
+    $('new-profile-name').value = '';
+    await openLaunchDialog(launchModel, launchMode);
+    $('profile').value = target;
+    applyLaunchProfile(target);
+    await refresh();
+  } catch (error) {
+    showAlert(error.message);
+  }
 }
 
 async function resetLaunchProfile() {
   if (!launchModel) return;
   const profile = $('profile').value;
   if (!(await confirmDialog(`将 Profile ${profile} 重置为 manifest 原始值？`, { title: '重置 Profile' }))) return;
-  await control(`/api/v1/models/${launchModel.id}/profiles/${profile}/reset`, {});
-  await openLaunchDialog({ ...launchModel }, launchMode);
+  try {
+    const modelEnc = encodeURIComponent(launchModel.id);
+    const profEnc = encodeURIComponent(profile);
+    await api(`/api/v1/models/${modelEnc}/profiles/${profEnc}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    clearAlert();
+    await openLaunchDialog({ ...launchModel }, launchMode);
+    await refresh();
+  } catch (error) {
+    showAlert(error.message);
+  }
 }
 
 async function deleteLaunchProfile() {
@@ -1628,12 +1673,20 @@ async function deleteLaunchProfile() {
   const profile = $('profile').value;
   if (profile === 'default') return showAlert('默认 Profile 不能删除。');
   if (!(await confirmDialog(`删除 Profile ${profile}？`, { title: '删除 Profile', danger: true }))) return;
-  await api(`/api/v1/models/${launchModel.id}/profiles/${profile}`, { method: 'DELETE' });
-  launchModel = {
-    ...launchModel,
-    profiles: (launchModel.profiles || []).filter(item => item !== profile),
-  };
-  await openLaunchDialog(launchModel, launchMode);
+  try {
+    const modelEnc = encodeURIComponent(launchModel.id);
+    const profEnc = encodeURIComponent(profile);
+    await api(`/api/v1/models/${modelEnc}/profiles/${profEnc}`, { method: 'DELETE' });
+    clearAlert();
+    launchModel = {
+      ...launchModel,
+      profiles: (launchModel.profiles || []).filter(item => item !== profile),
+    };
+    await openLaunchDialog(launchModel, launchMode);
+    await refresh();
+  } catch (error) {
+    showAlert(error.message);
+  }
 }
 
 async function diffLaunchProfile() {
@@ -1643,7 +1696,7 @@ async function diffLaunchProfile() {
   const left = $('profile').value;
   try {
     const result = await api(
-      `/api/v1/models/${launchModel.id}/profiles/${left}/diff/${target}`
+      `/api/v1/models/${encodeURIComponent(launchModel.id)}/profiles/${encodeURIComponent(left)}/diff/${encodeURIComponent(target)}`
     );
     const output = $('profile-diff');
     output.classList.remove('hidden');
@@ -1800,11 +1853,11 @@ function openDemo(kind) {
   if (kind === 'image') {
     const h3 = active.find(model => (model.capabilities || []).includes('image_gen'));
     if (!h3) return showAlert('请先在「模型」页启动 H3 Image');
-    window.open(`http://${location.hostname}:${h3.active_job.port}/`, '_blank');
+    window.open(`${location.protocol}//${location.hostname}:${h3.active_job.port}/`, '_blank', 'noopener,noreferrer');
     return;
   }
   if (!active.length) return showAlert('请先在「模型」页启动一个模型');
-  window.open(liteWebUiUrl(active[0]), '_blank');
+  window.open(liteWebUiUrl(active[0]), '_blank', 'noopener,noreferrer');
 }
 
 function scheduleRefresh() {

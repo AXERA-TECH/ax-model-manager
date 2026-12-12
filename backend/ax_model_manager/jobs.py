@@ -32,6 +32,7 @@ class Job:
     events: list[dict[str, Any]] = field(default_factory=list)
     profile: str | None = None
     mtp: bool | None = None
+    health_path: str | None = None
 
     def public(self) -> dict[str, Any]:
         return {
@@ -57,10 +58,17 @@ class Job:
 
 
 class JobStore:
-    def __init__(self, state_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        state_dir: Path | None = None,
+        max_jobs: int = 200,
+        max_events_per_job: int = 100,
+    ) -> None:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
         self._state_dir = state_dir
+        self._max_jobs = max(10, int(max_jobs))
+        self._max_events_per_job = max(10, int(max_events_per_job))
         if state_dir is not None:
             self._load(state_dir)
 
@@ -78,6 +86,22 @@ class JobStore:
         temporary.write_text(json.dumps(asdict(job), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         temporary.replace(path)
 
+    def _prune_locked(self) -> None:
+        finished = sorted(
+            (job for job in self._jobs.values() if job.state not in ACTIVE_STATES),
+            key=lambda item: item.updated_at,
+        )
+        excess = len(finished) - self._max_jobs
+        if excess <= 0:
+            return
+        for job in finished[:excess]:
+            self._jobs.pop(job.id, None)
+            if self._state_dir is not None:
+                try:
+                    self._job_path(job.id).unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     def _load(self, state_dir: Path) -> None:
         directory = state_dir / "jobs"
         if not directory.is_dir():
@@ -86,9 +110,12 @@ class JobStore:
             try:
                 value = json.loads(path.read_text(encoding="utf-8"))
                 job = Job(**value)
+                if len(job.events) > self._max_events_per_job:
+                    job.events = job.events[-self._max_events_per_job :]
                 self._jobs[job.id] = job
             except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
                 continue
+        self._prune_locked()
 
     def create(self, action: str, model_id: str, state: str) -> Job:
         job = Job(
@@ -100,6 +127,7 @@ class JobStore:
         with self._lock:
             self._jobs[job.id] = job
             self._persist_locked(job)
+            self._prune_locked()
         return job
 
     def get(self, job_id: str) -> Job | None:
@@ -151,5 +179,7 @@ class JobStore:
     def event(self, job: Job, message: str, **values: Any) -> None:
         with self._lock:
             job.events.append({"at": time.time(), "message": message, **values})
+            if len(job.events) > self._max_events_per_job:
+                job.events = job.events[-self._max_events_per_job :]
             job.updated_at = time.time()
             self._persist_locked(job)

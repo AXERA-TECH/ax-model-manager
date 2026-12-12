@@ -31,22 +31,24 @@ def rotate_directory(
 
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
         target = active.with_name(f"{active.name}.{stamp}-{time.time_ns()}.tmp")
+        compressed: Path | None = None
         shutil.copyfile(active, target)
         try:
-            with active.open("r+b") as handle:
-                handle.truncate(0)
-                handle.flush()
-                os.fsync(handle.fileno())
             compressed = target.with_suffix(".gz")
             with target.open("rb") as source, gzip.open(compressed, "wb") as output:
                 shutil.copyfileobj(source, output)
                 output.flush()
                 os.fsync(output.fileno())
+            with active.open("r+b") as handle:
+                handle.truncate(0)
+                handle.flush()
+                os.fsync(handle.fileno())
             target.unlink()
             created.append(compressed)
         except Exception:
             target.unlink(missing_ok=True)
-            compressed.unlink(missing_ok=True)  # type: ignore[possibly-undefined]
+            if compressed is not None:
+                compressed.unlink(missing_ok=True)
             raise
 
     if keep >= 0:

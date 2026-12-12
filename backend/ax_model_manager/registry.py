@@ -62,7 +62,8 @@ class RegistryClient:
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self._lock = threading.Lock()
         self._snapshot: RegistrySnapshot | None = None
-        self._manifests: dict[str, dict[str, Any]] = {}
+        self._manifests: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._max_manifest_cache = 64
 
     # ------------------------------------------------------------------ http
     def _headers(self) -> dict[str, str]:
@@ -110,10 +111,13 @@ class RegistryClient:
         path = self._cache_path()
         if path is None:
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
-        temporary.replace(path)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+            temporary.replace(path)
+        except OSError:
+            return
 
     # ---------------------------------------------------------------- public
     @property
@@ -157,12 +161,21 @@ class RegistryClient:
         return self.index(force=True)
 
     def manifest(self, model_id: str, force: bool = False) -> dict[str, Any]:
-        if not force and model_id in self._manifests:
-            return self._manifests[model_id]
+        if not is_safe_registry_id(model_id):
+            raise RegistryError(f"invalid model id: {model_id!r}")
+        now = time.time()
+        with self._lock:
+            cached = self._manifests.get(model_id)
+            if cached is not None and not force and (self.ttl <= 0 or now - cached[0] < self.ttl):
+                return cached[1]
         data = self._get_json(f"/models/{model_id}/manifest.json", timeout=30.0)
         if not isinstance(data, dict):
             raise RegistryError("manifest.json must be an object")
-        self._manifests[model_id] = data
+        with self._lock:
+            self._manifests[model_id] = (time.time(), data)
+            if len(self._manifests) > self._max_manifest_cache:
+                oldest_key = min(self._manifests.items(), key=lambda item: item[1][0])[0]
+                self._manifests.pop(oldest_key, None)
         return data
 
     def entry(self, model_id: str) -> dict[str, Any] | None:

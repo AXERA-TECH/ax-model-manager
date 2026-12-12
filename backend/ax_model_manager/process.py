@@ -29,19 +29,19 @@ class FakeSubprocessManager:
 
     def start(self, spec: ProcessSpec) -> RuntimeHandle:
         spec.log_path.parent.mkdir(parents=True, exist_ok=True)
-        log_handle = spec.log_path.open("a", encoding="utf-8")
         env = os.environ.copy()
         if spec.env:
             env.update(spec.env)
-        process = subprocess.Popen(
-            spec.argv,
-            cwd=str(spec.cwd),
-            stdin=subprocess.DEVNULL,
-            stdout=log_handle,
-            stderr=subprocess.STDOUT,
-            env=env,
-            start_new_session=True,
-        )
+        with spec.log_path.open("a", encoding="utf-8") as log_handle:
+            process = subprocess.Popen(
+                spec.argv,
+                cwd=str(spec.cwd),
+                stdin=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+                env=env,
+                start_new_session=True,
+            )
         return RuntimeHandle(runtime_id=spec.runtime_id or f"p-{process.pid}", pid=process.pid)
 
     def stop(self, handle: RuntimeHandle, timeout: float = 5.0) -> int | None:
@@ -95,7 +95,7 @@ class SystemdRunManager:
         self,
         *args: str,
         check: bool = True,
-        timeout: float | None = None,
+        timeout: float | None = 15.0,
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["systemctl", *args],
@@ -124,8 +124,9 @@ class SystemdRunManager:
         ]
         for key, value in (spec.env or {}).items():
             command.append(f"--setenv={key}={value}")
+        command.append("--")
         command.extend(spec.argv)
-        subprocess.run(command, check=True)
+        subprocess.run(command, check=True, timeout=30.0)
         completed = self._systemctl("show", spec.runtime_id, "--property=MainPID", "--value")
         pid = int(completed.stdout.strip() or "0")
         return RuntimeHandle(runtime_id=spec.runtime_id, pid=pid or None)
