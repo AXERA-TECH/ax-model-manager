@@ -17,15 +17,20 @@ ARTIFACT_KINDS = {
     "kernels": "directory",
 }
 PROFILE_KEYS = {
-    "context", "batch", "ubatch", "cache_ram", "ctxcp", "mtp", "reasoning",
-    "reasoning_effort",
-    "image_max_tokens", "port", "startup_timeout_seconds", "sampling", "metrics",
-    "threads", "http_threads", "env",
+    "context", "batch", "ubatch", "cache_prompt", "cache_ram", "ctxcp", "cache_reuse",
+    "jinja", "mtp", "spec_draft_n_max", "spec_draft_sampling",
+    "reasoning", "reasoning_effort", "reasoning_preserve",
+    "image_max_tokens", "parallel", "port", "startup_timeout_seconds", "sampling",
+    "metrics", "threads", "http_threads", "env", "extra_args",
 }
 # --reasoning is a tri-state switch; the effort level is a separate llama.cpp flag.
 # Qwen3.8's template only accepts low/medium/xhigh and raises on anything else.
 REASONING_MODES = {"off", "on", "auto"}
 REASONING_EFFORT_LEVELS = {"default", "low", "medium", "xhigh"}
+SPEC_DRAFT_SAMPLING_MODES = {"greedy", "probabilistic"}
+PROTECTED_LLAMA_FLAGS = {"-m", "--model", "--host", "--port"}
+MAX_EXTRA_ARGS = 32
+MAX_EXTRA_ARG_LENGTH = 256
 SUPPORTED_PROFILE_ENV = {
     "MALLOC_ARENA_MAX",
     "MALLOC_MMAP_THRESHOLD_",
@@ -166,9 +171,12 @@ def _validate_profiles(profiles: Any) -> tuple[dict[str, Any], list[str], list[s
             "context": (1024, 100_000_000),
             "batch": (1, 1_000_000),
             "ubatch": (1, 1_000_000),
-            "cache_ram": (0, 1_000_000),
+            "cache_ram": (-1, 1_000_000),
             "ctxcp": (0, 128),
+            "cache_reuse": (0, 1_000_000),
+            "spec_draft_n_max": (1, 16),
             "image_max_tokens": (0, 100_000),
+            "parallel": (1, 16),
             "port": (1, 65_535),
             "startup_timeout_seconds": (1, 86_400),
             "threads": (1, 1024),
@@ -184,15 +192,40 @@ def _validate_profiles(profiles: Any) -> tuple[dict[str, Any], list[str], list[s
             else:
                 clean[field_name] = value
 
-        if "mtp" in profile and not isinstance(profile["mtp"], bool):
-            errors.append(f"profiles.{name}.mtp must be boolean")
-        elif "mtp" in profile:
-            clean["mtp"] = profile["mtp"]
+        for bool_field in ("cache_prompt", "jinja", "mtp", "metrics", "reasoning_preserve"):
+            if bool_field in profile and not isinstance(profile[bool_field], bool):
+                errors.append(f"profiles.{name}.{bool_field} must be boolean")
+            elif bool_field in profile:
+                clean[bool_field] = profile[bool_field]
 
-        if "metrics" in profile and not isinstance(profile["metrics"], bool):
-            errors.append(f"profiles.{name}.metrics must be boolean")
-        elif "metrics" in profile:
-            clean["metrics"] = profile["metrics"]
+        if "spec_draft_sampling" in profile:
+            if profile["spec_draft_sampling"] not in SPEC_DRAFT_SAMPLING_MODES:
+                errors.append(
+                    f"profiles.{name}.spec_draft_sampling must be one of: "
+                    f"{', '.join(sorted(SPEC_DRAFT_SAMPLING_MODES))}"
+                )
+            else:
+                clean["spec_draft_sampling"] = profile["spec_draft_sampling"]
+
+        if "extra_args" in profile:
+            raw_extra = profile["extra_args"]
+            if not isinstance(raw_extra, list) or len(raw_extra) > MAX_EXTRA_ARGS:
+                errors.append(f"profiles.{name}.extra_args must be a list of at most {MAX_EXTRA_ARGS} strings")
+            else:
+                clean_extra: list[str] = []
+                for idx, item in enumerate(raw_extra):
+                    if not isinstance(item, str) or not item.strip() or len(item) > MAX_EXTRA_ARG_LENGTH:
+                        errors.append(f"profiles.{name}.extra_args[{idx}] must be a non-empty string")
+                        continue
+                    if any(ch in item for ch in ("\x00", "\n", "\r")):
+                        errors.append(f"profiles.{name}.extra_args[{idx}] contains invalid control characters")
+                        continue
+                    flag_head = item.split("=", 1)[0]
+                    if flag_head in PROTECTED_LLAMA_FLAGS:
+                        errors.append(f"profiles.{name}.extra_args[{idx}] cannot override protected flag {flag_head}")
+                        continue
+                    clean_extra.append(item)
+                clean["extra_args"] = clean_extra
 
         if "reasoning" in profile:
             if profile["reasoning"] not in REASONING_MODES:
@@ -616,7 +649,11 @@ def infer_manifest(model_dir: Path) -> dict[str, Any]:
         "ctxcp": 0,
         "mtp": False,
         "reasoning": "off",
+        "sampling": {"temperature": 0.0},
     }
+    if "image" in capabilities:
+        img_match = re.search(r"--image-max-tokens\s+(\d+)", package_text)
+        default_profile["image_max_tokens"] = int(img_match.group(1)) if img_match else 768
 
     # OCR / ASR / TTS packages are intentionally treated as stable packages.
     # Their launch semantics differ from general LLM packages, so infer their

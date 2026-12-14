@@ -555,7 +555,12 @@ dialog::backdrop { background: rgba(0, 0, 0, .35); backdrop-filter: blur(5px); }
 }
 .form-grid input:focus, .form-grid select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .form-grid .checkbox { flex-direction: row; align-items: center; gap: 7px; }
+.form-grid .toggle-head { display: inline-flex; align-items: center; gap: 6px; }
+.form-grid .toggle-head input[type="checkbox"] { width: auto; height: auto; accent-color: var(--accent); margin: 0; }
+.form-grid input:disabled, .form-grid select:disabled { opacity: 0.45; cursor: not-allowed; }
+.form-grid .span-all { grid-column: 1 / -1; }
 .section-head { margin-top: 18px; margin-bottom: 10px; }
+.section-head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .section-head h2 { font-size: 13px; }
 .warning-check { margin-top: 16px; }
 .profile-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }

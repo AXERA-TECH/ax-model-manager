@@ -328,9 +328,9 @@
     <div class="launch-body">
       <div class="form-grid">
         <label>配置 Profile<select id="profile"></select></label>
-            <label>新 Profile 名称<input id="new-profile-name" type="text" placeholder="benchmark_greedy" autocomplete="off"></label>
+        <label>新 Profile 名称<input id="new-profile-name" type="text" placeholder="benchmark_greedy" autocomplete="off"></label>
         <label>端口<input id="port" type="number" min="18080" max="18089" placeholder="自动"></label>
-        <label data-llama-only>上下文
+        <label data-llama-only>上下文 (-c)
           <select id="context" aria-label="Context length">
             <option value="4096">4K</option>
             <option value="8192">8K</option>
@@ -341,31 +341,102 @@
             <option value="262144">256K</option>
           </select>
         </label>
-        <label data-llama-only>批大小<input id="batch" type="number" min="1" step="256" value="4096"></label>
-        <label data-llama-only>微批大小<input id="ubatch" type="number" min="1" step="256" value="4096"></label>
-        <label data-llama-only>Cache RAM (MiB)<input id="cache-ram" type="number" min="0" step="256" value="0"></label>
-        <label data-llama-only>Ctxcp<input id="ctxcp" type="number" min="0" max="128" value="0"></label>
-        <label data-llama-only>MTP
-          <select id="mtp" aria-label="MTP">
-            <option value="off" selected>关闭 (off)</option>
-            <option value="on">开启 (on)</option>
+        <label data-llama-only>批大小 (-b)<input id="batch" type="number" min="1" step="256" value="4096"></label>
+        <label data-llama-only>微批大小 (-ub)<input id="ubatch" type="number" min="1" step="256" value="4096"></label>
+      </div>
+
+      <div class="section-head" data-llama-only>
+        <h2>缓存与多轮复用（llama-server）</h2>
+      </div>
+      <div class="form-grid" data-llama-only>
+        <label>Prompt 缓存 (--cache-prompt)
+          <select id="cache-prompt" aria-label="Prompt cache">
+            <option value="default">默认不传 (llama 默认开)</option>
+            <option value="on">显式开启 (--cache-prompt)</option>
+            <option value="off">显式关闭 (--no-cache-prompt)</option>
           </select>
         </label>
-        <label class="checkbox" data-llama-only><input id="metrics" type="checkbox"> 启用 /metrics</label>
-        <label data-llama-only>思考模式
+        <label class="toggle-field" title="未勾选则不传参数（走 llama-server 默认 8192 MiB）；0=关闭省内存，-1=不限">
+          <span class="toggle-head"><input id="enable-cache-ram" type="checkbox"><span>Cache RAM (--cache-ram, MiB)</span></span>
+          <input id="cache-ram" type="number" min="-1" step="256" value="0" placeholder="0=关, -1=不限">
+        </label>
+        <label class="toggle-field" title="未勾选则不传参数（走 llama-server 默认 32）；0=关闭省内存，GDN 混合模型多轮建议 2~4">
+          <span class="toggle-head"><input id="enable-ctxcp" type="checkbox"><span>上下文检查点 (-ctxcp)</span></span>
+          <input id="ctxcp" type="number" min="0" max="128" value="0" placeholder="0=关, 混合模型建议 2~4">
+        </label>
+        <label class="toggle-field" title="未勾选则不传 --cache-reuse">
+          <span class="toggle-head"><input id="enable-cache-reuse" type="checkbox"><span>块复用阈值 (--cache-reuse)</span></span>
+          <input id="cache-reuse" type="number" min="0" step="64" placeholder="如 256">
+        </label>
+        <label class="toggle-field" title="多模态视觉 token 上限；未勾选则不传 --image-max-tokens">
+          <span class="toggle-head"><input id="enable-image-max-tokens" type="checkbox"><span>图像最大 Token (--image-max-tokens)</span></span>
+          <input id="image-max-tokens" type="number" min="0" step="64" placeholder="如 768">
+        </label>
+        <label class="checkbox"><input id="metrics" type="checkbox"> 启用 /metrics (--metrics)</label>
+      </div>
+
+      <div class="section-head" data-llama-only>
+        <h2>推理、模板与投机解码</h2>
+      </div>
+      <div class="form-grid" data-llama-only>
+        <label>MTP (--spec-type)
+          <select id="mtp" aria-label="MTP">
+            <option value="off" selected>关闭 (off)</option>
+            <option value="on">开启 (draft-mtp)</option>
+          </select>
+        </label>
+        <label>MTP Draft N (--spec-draft-n-max)
+          <input id="spec-draft-n-max" type="number" min="1" max="16" value="3">
+        </label>
+        <label>MTP 采样 (--spec-draft-sampling)
+          <select id="spec-draft-sampling" aria-label="MTP draft sampling">
+            <option value="greedy" selected>greedy</option>
+            <option value="probabilistic">probabilistic</option>
+          </select>
+        </label>
+        <label>思考模式 (--reasoning)
           <select id="reasoning" aria-label="Reasoning mode">
             <option value="off" selected>关闭 (off)</option>
             <option value="on">开启 (on)</option>
             <option value="auto">自动 (auto)</option>
           </select>
         </label>
-        <label data-llama-only>思考强度
+        <label>思考强度 (--reasoning-effort)
           <select id="reasoning-effort" aria-label="Reasoning effort">
             <option value="default" selected>默认 (default)</option>
             <option value="low">低 (low)</option>
             <option value="medium">中 (medium)</option>
             <option value="xhigh">极高 (xhigh)</option>
           </select>
+        </label>
+        <label>保留思考历史 (--reasoning-preserve)
+          <select id="reasoning-preserve" aria-label="Preserve reasoning">
+            <option value="default" selected>默认不传</option>
+            <option value="on">显式开启 (--reasoning-preserve)</option>
+            <option value="off">显式关闭 (--no-reasoning-preserve)</option>
+          </select>
+        </label>
+        <label>Jinja 模板 (--jinja)
+          <select id="jinja" aria-label="Jinja template">
+            <option value="default" selected>默认/自动</option>
+            <option value="on">显式开启 (--jinja)</option>
+            <option value="off">显式关闭 (--no-jinja)</option>
+          </select>
+        </label>
+        <label class="toggle-field">
+          <span class="toggle-head"><input id="enable-parallel" type="checkbox"><span>并发槽位 (-np)</span></span>
+          <input id="parallel" type="number" min="1" max="16" value="1">
+        </label>
+        <label class="toggle-field">
+          <span class="toggle-head"><input id="enable-threads" type="checkbox"><span>CPU 线程 (-t)</span></span>
+          <input id="threads" type="number" min="1" max="1024" placeholder="自动">
+        </label>
+        <label class="toggle-field">
+          <span class="toggle-head"><input id="enable-http-threads" type="checkbox"><span>HTTP 线程 (--threads-http)</span></span>
+          <input id="http-threads" type="number" min="1" max="1024" placeholder="自动">
+        </label>
+        <label class="span-all">附加参数 (extra_args，空格分隔，点“预览命令”核对)
+          <input id="extra-args" type="text" placeholder="例如：--slot-prompt-similarity 0.5 --no-context-shift" autocomplete="off">
         </label>
       </div>
       <p id="launch-task-message" class="message hidden">
@@ -377,8 +448,11 @@
         LLM 上下文、KV 缓存和采样参数不适用。
       </p>
 
-      <div class="section-head" data-llama-only><h2>采样</h2></div>
-      <div class="form-grid" data-llama-only>
+      <div class="section-head section-head-row" data-llama-only>
+        <h2>采样</h2>
+        <label class="checkbox"><input id="enable-sampling" type="checkbox"> 自定义采样参数（未勾选则跟随模型默认）</label>
+      </div>
+      <div id="sampling-grid" class="form-grid" data-llama-only>
         <label>温度<input id="temperature" type="number" min="0" max="2" step="0.01" value="0"></label>
         <label>Top K<input id="top-k" type="number" min="0" step="1" value="0"></label>
         <label>Top P<input id="top-p" type="number" min="0" max="1" step="0.01" value="1"></label>

@@ -1457,21 +1457,143 @@ function currentSamplingPayload() {
   };
 }
 
+function parseExtraArgsText(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return [];
+  const tokens = [];
+  let current = '';
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (/\s/.test(ch)) {
+      if (current) {
+        tokens.push(current);
+        current = '';
+      }
+    } else {
+      current += ch;
+    }
+  }
+  if (current) tokens.push(current);
+  return tokens;
+}
+
+function formatExtraArgsText(args) {
+  if (!Array.isArray(args) || !args.length) return '';
+  return args.map(item => (/\s/.test(String(item)) ? `"${String(item).replace(/"/g, '\\"')}"` : String(item))).join(' ');
+}
+
+function triStateToBool(value) {
+  if (value === 'on') return true;
+  if (value === 'off') return false;
+  return null;
+}
+
+function boolToTriState(value) {
+  if (value === true) return 'on';
+  if (value === false) return 'off';
+  return 'default';
+}
+
+const TOGGLE_NUMBER_FIELDS = [
+  ['enable-cache-ram', 'cache-ram', 'cache_ram'],
+  ['enable-ctxcp', 'ctxcp', 'ctxcp'],
+  ['enable-cache-reuse', 'cache-reuse', 'cache_reuse'],
+  ['enable-image-max-tokens', 'image-max-tokens', 'image_max_tokens'],
+  ['enable-parallel', 'parallel', 'parallel'],
+  ['enable-threads', 'threads', 'threads'],
+  ['enable-http-threads', 'http-threads', 'http_threads'],
+];
+
+function syncLaunchFieldStates() {
+  for (const [checkId, inputId] of TOGGLE_NUMBER_FIELDS) {
+    const check = $(checkId);
+    const input = $(inputId);
+    if (check && input) input.disabled = !check.checked;
+  }
+  const mtpOn = $('mtp')?.value === 'on' && !$('mtp')?.disabled;
+  if ($('spec-draft-n-max')) $('spec-draft-n-max').disabled = !mtpOn;
+  if ($('spec-draft-sampling')) $('spec-draft-sampling').disabled = !mtpOn;
+  const samplingOn = Boolean($('enable-sampling')?.checked);
+  const samplingGrid = $('sampling-grid');
+  if (samplingGrid) {
+    samplingGrid.querySelectorAll('input').forEach(el => {
+      el.disabled = !samplingOn;
+    });
+  }
+}
+
 function currentLaunchPayload() {
   const ctxVal = finiteNumber($('context').value, 32768);
-  return {
+  const unsetFields = [];
+  const payload = {
     profile: $('profile').value || 'default',
     context: ctxVal > 0 ? ctxVal : 32768,
     batch: $('batch').value === '' ? null : Number($('batch').value),
     ubatch: $('ubatch').value === '' ? null : Number($('ubatch').value),
-    cache_ram: $('cache-ram').value === '' ? null : Number($('cache-ram').value),
-    ctxcp: $('ctxcp').value === '' ? null : Number($('ctxcp').value),
     mtp: $('mtp').value === 'on',
     metrics: $('metrics').checked,
     reasoning: $('reasoning').value || 'off',
     reasoning_effort: $('reasoning-effort').value || 'default',
-    sampling: currentSamplingPayload(),
   };
+
+  if (payload.batch === null) unsetFields.push('batch');
+  if (payload.ubatch === null) unsetFields.push('ubatch');
+
+  for (const [selectId, fieldName] of [
+    ['cache-prompt', 'cache_prompt'],
+    ['jinja', 'jinja'],
+    ['reasoning-preserve', 'reasoning_preserve'],
+  ]) {
+    const tri = triStateToBool($(selectId)?.value);
+    if (tri === null) {
+      unsetFields.push(fieldName);
+    } else {
+      payload[fieldName] = tri;
+    }
+  }
+
+  for (const [checkId, inputId, fieldName] of TOGGLE_NUMBER_FIELDS) {
+    const enabled = Boolean($(checkId)?.checked);
+    const raw = $(inputId)?.value;
+    if (enabled && raw !== '' && raw !== undefined && Number.isFinite(Number(raw))) {
+      payload[fieldName] = Number(raw);
+    } else {
+      unsetFields.push(fieldName);
+    }
+  }
+
+  if (payload.mtp) {
+    const nMax = finiteNumber($('spec-draft-n-max')?.value, 3);
+    payload.spec_draft_n_max = nMax;
+    payload.spec_draft_sampling = $('spec-draft-sampling')?.value || 'greedy';
+  }
+
+  const extraArgs = parseExtraArgsText($('extra-args')?.value);
+  if (extraArgs.length) {
+    payload.extra_args = extraArgs;
+  } else {
+    unsetFields.push('extra_args');
+  }
+
+  if ($('enable-sampling')?.checked) {
+    payload.sampling = currentSamplingPayload();
+  } else {
+    unsetFields.push('sampling');
+  }
+
+  if (unsetFields.length) {
+    payload.unset_fields = unsetFields;
+  }
+  return payload;
 }
 
 function stopModel(id) {
@@ -1508,13 +1630,27 @@ function applyLaunchProfile(name) {
   $('context').value = String(context);
   $('batch').value = profile.batch ?? '';
   $('ubatch').value = profile.ubatch ?? '';
-  $('cache-ram').value = profile.cache_ram ?? '';
-  $('ctxcp').value = profile.ctxcp ?? '';
+  $('cache-prompt').value = boolToTriState(profile.cache_prompt);
+  $('jinja').value = boolToTriState(profile.jinja);
+  $('reasoning-preserve').value = boolToTriState(profile.reasoning_preserve);
+
+  for (const [checkId, inputId, fieldName] of TOGGLE_NUMBER_FIELDS) {
+    const hasVal = profile[fieldName] !== undefined && profile[fieldName] !== null;
+    $(checkId).checked = hasVal;
+    $(inputId).value = hasVal ? String(profile[fieldName]) : (fieldName === 'parallel' ? '1' : '');
+  }
+
   $('mtp').value = launchMtpSupported && Boolean(profile.mtp) ? 'on' : 'off';
+  $('spec-draft-n-max').value = String(profile.spec_draft_n_max ?? 3);
+  $('spec-draft-sampling').value = profile.spec_draft_sampling || 'greedy';
   $('metrics').checked = Boolean(profile.metrics);
   $('reasoning').value = ['off', 'on', 'auto'].includes(profile.reasoning) ? profile.reasoning : 'off';
   $('reasoning-effort').value = profile.reasoning_effort || 'default';
+  $('extra-args').value = formatExtraArgsText(profile.extra_args);
+
   const sampling = profile.sampling || {};
+  const hasSampling = Object.keys(sampling).length > 0;
+  $('enable-sampling').checked = hasSampling;
   $('temperature').value = sampling.temperature ?? 0;
   $('top-k').value = sampling.top_k ?? 0;
   $('top-p').value = sampling.top_p ?? 1;
@@ -1525,6 +1661,7 @@ function applyLaunchProfile(name) {
   $('frequency-penalty').value = sampling.frequency_penalty ?? 0;
   $('port').value = '';
   $('launch-force').checked = false;
+  syncLaunchFieldStates();
 }
 
 async function openLaunchDialog(model, mode = 'start') {
@@ -1733,7 +1870,7 @@ function buildLaunchCommand(result) {
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
     const next = args[index + 1];
-    if (argument.startsWith('-') && next !== undefined && !next.startsWith('-')) {
+    if (argument.startsWith('-') && next !== undefined && (!next.startsWith('-') || /^-\d/.test(next))) {
       groups.push([argument, next]);
       index += 1;
     } else {
@@ -1896,6 +2033,11 @@ $('launch-reset-profile').onclick = resetLaunchProfile;
 $('launch-delete-profile').onclick = deleteLaunchProfile;
 $('launch-diff-profile').onclick = diffLaunchProfile;
 $('launch-preview').onclick = previewLaunchCommand;
+for (const [checkId] of TOGGLE_NUMBER_FIELDS) {
+  if ($(checkId)) $(checkId).onchange = syncLaunchFieldStates;
+}
+if ($('mtp')) $('mtp').onchange = syncLaunchFieldStates;
+if ($('enable-sampling')) $('enable-sampling').onchange = syncLaunchFieldStates;
 $('copy-launch-command').onclick = () => {
   if (launchPreviewCommand) copyText(launchPreviewCommand, $('copy-launch-command'));
 };

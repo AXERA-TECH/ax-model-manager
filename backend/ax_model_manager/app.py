@@ -15,13 +15,19 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import __version__
 from .config import Settings, load_settings
 from .downloader import DownloadEngine
 from .jobs import Job, JobStore
-from .manifest import is_safe_id, validate_manifest
+from .manifest import (
+    MAX_EXTRA_ARG_LENGTH,
+    MAX_EXTRA_ARGS,
+    PROTECTED_LLAMA_FLAGS,
+    is_safe_id,
+    validate_manifest,
+)
 from .process import (
     FakeSubprocessManager,
     ProcessSpec,
@@ -43,6 +49,41 @@ class SamplingInput(BaseModel):
     frequency_penalty: float | None = Field(default=None, ge=-2, le=2)
 
 
+UNSET_ALLOWED_FIELDS = {
+    "batch", "ubatch", "cache_prompt", "cache_ram", "ctxcp", "cache_reuse",
+    "jinja", "reasoning_preserve", "image_max_tokens",
+    "spec_draft_n_max", "spec_draft_sampling",
+    "parallel", "threads", "http_threads", "sampling", "extra_args",
+}
+
+
+def _validate_extra_args_list(value: list[str] | None) -> list[str] | None:
+    if value is None:
+        return None
+    if len(value) > MAX_EXTRA_ARGS:
+        raise ValueError(f"extra_args allows at most {MAX_EXTRA_ARGS} tokens")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip() or len(item) > MAX_EXTRA_ARG_LENGTH:
+            raise ValueError("each extra_args item must be a non-empty string within length limits")
+        if any(ch in item for ch in ("\x00", "\n", "\r")):
+            raise ValueError("extra_args cannot contain control characters")
+        flag_head = item.split("=", 1)[0]
+        if flag_head in PROTECTED_LLAMA_FLAGS:
+            raise ValueError(f"extra_args cannot override protected flag {flag_head}")
+        cleaned.append(item)
+    return cleaned
+
+
+def _validate_unset_fields_list(value: list[str] | None) -> list[str] | None:
+    if value is None:
+        return None
+    unknown = sorted(set(value) - UNSET_ALLOWED_FIELDS)
+    if unknown:
+        raise ValueError(f"unsupported unset_fields: {', '.join(unknown)}")
+    return list(dict.fromkeys(value))
+
+
 class StartRequest(BaseModel):
     profile: str = "default"
     port: int | None = Field(default=None, ge=1, le=65535)
@@ -51,16 +92,38 @@ class StartRequest(BaseModel):
     context: int | None = Field(default=None, ge=1024, le=100_000_000)
     batch: int | None = Field(default=None, ge=1, le=1_000_000)
     ubatch: int | None = Field(default=None, ge=1, le=1_000_000)
-    cache_ram: int | None = Field(default=None, ge=0, le=1_000_000)
+    cache_prompt: bool | None = None
+    cache_ram: int | None = Field(default=None, ge=-1, le=1_000_000)
     ctxcp: int | None = Field(default=None, ge=0, le=128)
+    cache_reuse: int | None = Field(default=None, ge=0, le=1_000_000)
+    jinja: bool | None = None
     mtp: bool | None = None
+    spec_draft_n_max: int | None = Field(default=None, ge=1, le=16)
+    spec_draft_sampling: str | None = Field(default=None, pattern="^(greedy|probabilistic)$")
     metrics: bool | None = None
     reasoning: str | None = Field(default=None, pattern="^(off|on|auto)$")
     reasoning_effort: str | None = Field(
         default=None,
         pattern="^(default|low|medium|xhigh)$",
     )
+    reasoning_preserve: bool | None = None
+    image_max_tokens: int | None = Field(default=None, ge=0, le=100_000)
+    parallel: int | None = Field(default=None, ge=1, le=16)
+    threads: int | None = Field(default=None, ge=1, le=1024)
+    http_threads: int | None = Field(default=None, ge=1, le=1024)
+    extra_args: list[str] | None = None
+    unset_fields: list[str] | None = None
     sampling: SamplingInput | None = None
+
+    @field_validator("extra_args")
+    @classmethod
+    def check_extra_args(cls, value: list[str] | None) -> list[str] | None:
+        return _validate_extra_args_list(value)
+
+    @field_validator("unset_fields")
+    @classmethod
+    def check_unset_fields(cls, value: list[str] | None) -> list[str] | None:
+        return _validate_unset_fields_list(value)
 
 
 class ConfigUpdateRequest(BaseModel):
@@ -91,19 +154,40 @@ class ProfileInput(BaseModel):
     context: int | None = Field(default=None, ge=1024, le=100_000_000)
     batch: int | None = Field(default=None, ge=1, le=1_000_000)
     ubatch: int | None = Field(default=None, ge=1, le=1_000_000)
-    cache_ram: int | None = Field(default=None, ge=0, le=1_000_000)
+    cache_prompt: bool | None = None
+    cache_ram: int | None = Field(default=None, ge=-1, le=1_000_000)
     ctxcp: int | None = Field(default=None, ge=0, le=128)
+    cache_reuse: int | None = Field(default=None, ge=0, le=1_000_000)
+    jinja: bool | None = None
     mtp: bool | None = None
+    spec_draft_n_max: int | None = Field(default=None, ge=1, le=16)
+    spec_draft_sampling: str | None = Field(default=None, pattern="^(greedy|probabilistic)$")
     metrics: bool | None = None
     reasoning: str | None = Field(default=None, pattern="^(off|on|auto)$")
     reasoning_effort: str | None = Field(
         default=None,
         pattern="^(default|low|medium|xhigh)$",
     )
+    reasoning_preserve: bool | None = None
     image_max_tokens: int | None = Field(default=None, ge=0, le=100_000)
+    parallel: int | None = Field(default=None, ge=1, le=16)
+    threads: int | None = Field(default=None, ge=1, le=1024)
+    http_threads: int | None = Field(default=None, ge=1, le=1024)
+    extra_args: list[str] | None = None
+    unset_fields: list[str] | None = None
     port: int | None = Field(default=None, ge=1, le=65_535)
     startup_timeout_seconds: int | None = Field(default=None, ge=1, le=86_400)
     sampling: SamplingInput | None = None
+
+    @field_validator("extra_args")
+    @classmethod
+    def check_extra_args(cls, value: list[str] | None) -> list[str] | None:
+        return _validate_extra_args_list(value)
+
+    @field_validator("unset_fields")
+    @classmethod
+    def check_unset_fields(cls, value: list[str] | None) -> list[str] | None:
+        return _validate_unset_fields_list(value)
 
 
 def resolve_model_root(
@@ -729,17 +813,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         record = find_model(model_id)
         manifest = json.loads(json.dumps(record["manifest"], ensure_ascii=False))
         profiles = manifest.setdefault("profiles", {})
-        clean = body.model_dump(exclude_none=True)
+        existing_profile = dict(profiles.get(profile_id, {}))
+        for field_name in body.unset_fields or []:
+            existing_profile.pop(field_name, None)
+        clean = body.model_dump(exclude_none=True, exclude={"unset_fields"})
         if "sampling" in clean and clean["sampling"] is not None:
             incoming_sampling = {
                 key: value for key, value in clean["sampling"].items()
                 if value is not None
             }
             clean["sampling"] = {
-                **profiles.get(profile_id, {}).get("sampling", {}),
+                **existing_profile.get("sampling", {}),
                 **incoming_sampling,
             }
-        profiles[profile_id] = {**profiles.get(profile_id, {}), **clean}
+        profiles[profile_id] = {**existing_profile, **clean}
         return write_user_manifest(record, manifest, request, "profile_saved")
 
     @app.delete(
@@ -1197,10 +1284,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise RuntimeError("binary or model artifact is missing")
 
         profile = dict(record["manifest"].get("profiles", {}).get(profile_name, {}))
+        for field_name in overrides.get("unset_fields") or []:
+            profile.pop(field_name, None)
         profile.update({
             key: value
             for key, value in overrides.items()
-            if value is not None and key != "sampling"
+            if value is not None and key not in {"sampling", "unset_fields"}
         })
         if overrides.get("sampling") is not None:
             profile["sampling"] = {
@@ -1220,7 +1309,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             str(binary),
             "-m", str(model),
             "-ngl", "99",
-            "-np", "1",
+            "-np", str(profile.get("parallel", 1)),
         ]
         if "batch" in profile:
             argv.extend(["-b", str(profile["batch"])])
@@ -1228,10 +1317,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             argv.extend(["-ub", str(profile["ubatch"])])
         if "context" in profile:
             argv.extend(["-c", str(profile["context"])])
+        if profile.get("cache_prompt") is True:
+            argv.append("--cache-prompt")
+        elif profile.get("cache_prompt") is False:
+            argv.append("--no-cache-prompt")
         if "ctxcp" in profile:
             argv.extend(["-ctxcp", str(profile["ctxcp"])])
         if "cache_ram" in profile:
             argv.extend(["--cache-ram", str(profile["cache_ram"])])
+        if "cache_reuse" in profile:
+            argv.extend(["--cache-reuse", str(profile["cache_reuse"])])
         if "threads" in profile:
             argv.extend(["-t", str(profile["threads"])])
         if "http_threads" in profile:
@@ -1247,12 +1342,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if mmproj is not None:
                 argv.extend(["--mmproj", str(mmproj)])
             if template is not None:
-                argv.extend(["--chat-template-file", str(template), "--jinja"])
+                argv.extend(["--chat-template-file", str(template)])
+                if profile.get("jinja") is False:
+                    argv.append("--no-jinja")
+                else:
+                    argv.append("--jinja")
+            elif not is_asr_server:
+                if profile.get("jinja") is True:
+                    argv.append("--jinja")
+                elif profile.get("jinja") is False:
+                    argv.append("--no-jinja")
 
         if not is_voxcpm2 and not is_asr_server:
             # Product default: thinking is off unless a profile/start request
             # explicitly asks for on/auto.
             argv.extend(["--reasoning", str(profile.get("reasoning") or "off")])
+            if profile.get("reasoning_preserve") is True:
+                argv.append("--reasoning-preserve")
+            elif profile.get("reasoning_preserve") is False:
+                argv.append("--no-reasoning-preserve")
         if (
             not is_voxcpm2
             and not is_asr_server
@@ -1263,8 +1371,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if profile["mtp"]:
                 argv.extend([
                     "--spec-type", "draft-mtp",
-                    "--spec-draft-n-max", "3",
-                    "--spec-draft-sampling", "greedy",
+                    "--spec-draft-n-max", str(profile.get("spec_draft_n_max", 3)),
+                    "--spec-draft-sampling", str(profile.get("spec_draft_sampling", "greedy")),
                 ])
             else:
                 argv.extend(["--spec-type", "none"])
@@ -1286,6 +1394,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 argv.extend(["--presence-penalty", str(sampling["presence_penalty"])])
             if "frequency_penalty" in sampling:
                 argv.extend(["--frequency-penalty", str(sampling["frequency_penalty"])])
+        if profile.get("extra_args"):
+            argv.extend([str(item) for item in profile["extra_args"]])
         argv.extend(["--host", "0.0.0.0", "--port", str(job.port)])
 
         # Non-llama runtimes (e.g. axdiffusion-server) carry their own launch

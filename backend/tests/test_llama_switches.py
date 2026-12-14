@@ -1,0 +1,206 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from ax_model_manager.app import create_app
+from ax_model_manager.config import Settings
+from ax_model_manager.manifest import validate_manifest
+from conftest import write_model_package
+
+
+def _make_client(model_root: Path, tmp_path: Path) -> TestClient:
+    settings = Settings(
+        model_root=model_root,
+        data_dir=tmp_path / "data",
+        read_only=False,
+        enable_control=True,
+        process_backend="systemd",
+    )
+    return TestClient(create_app(settings))
+
+
+def _make_llm_package(model_root: Path, name: str = "qwen4-test") -> Path:
+    pkg = write_model_package(model_root / name, manifest={
+        "schema_version": 1,
+        "id": name,
+        "name": "Qwen4 Test",
+        "version": "1",
+        "engine": "llama-server",
+        "runtime_type": "service",
+        "artifacts": {
+            "binary": "bin/llama-server",
+            "model": "fixture.gguf",
+            "mmproj": "mmproj-fixture.gguf",
+            "kernels": "kernels",
+        },
+        "capabilities": ["text", "image"],
+        "max_context": 32768,
+        "profiles": {
+            "default": {
+                "context": 32768,
+                "batch": 4096,
+                "ubatch": 4096,
+                "cache_ram": 0,
+                "ctxcp": 0,
+                "image_max_tokens": 768,
+                "mtp": True,
+                "reasoning": "off",
+                "sampling": {"temperature": 0.2, "top_k": 20},
+            },
+        },
+    })
+    (pkg / "kernels" / "mtp_block_t1.axmodel").write_bytes(b"mtp")
+    return pkg
+
+
+def test_explicit_llama_switches_and_unset_fields(model_root: Path, tmp_path: Path) -> None:
+    _make_llm_package(model_root)
+    with _make_client(model_root, tmp_path) as client:
+        # 1) Explicitly enable all flags and override MTP/cache/template/extra_args
+        resp = client.post("/api/v1/models/qwen4-test/preview", json={
+            "cache_prompt": True,
+            "cache_ram": -1,
+            "ctxcp": 4,
+            "cache_reuse": 256,
+            "jinja": True,
+            "reasoning_preserve": False,
+            "image_max_tokens": 1024,
+            "mtp": True,
+            "spec_draft_n_max": 2,
+            "spec_draft_sampling": "probabilistic",
+            "parallel": 2,
+            "threads": 8,
+            "http_threads": 4,
+            "metrics": True,
+            "extra_args": ["--slot-prompt-similarity", "0.5", "--no-context-shift"],
+        })
+        assert resp.status_code == 200
+        argv = resp.json()["argv"]
+        assert "--cache-prompt" in argv
+        assert "--no-cache-prompt" not in argv
+        assert argv[argv.index("--cache-ram") + 1] == "-1"
+        assert argv[argv.index("-ctxcp") + 1] == "4"
+        assert argv[argv.index("--cache-reuse") + 1] == "256"
+        assert "--jinja" in argv
+        assert "--no-reasoning-preserve" in argv
+        assert argv[argv.index("--image-max-tokens") + 1] == "1024"
+        assert argv[argv.index("--spec-draft-n-max") + 1] == "2"
+        assert argv[argv.index("--spec-draft-sampling") + 1] == "probabilistic"
+        assert argv[argv.index("-np") + 1] == "2"
+        assert argv[argv.index("-t") + 1] == "8"
+        assert argv[argv.index("--threads-http") + 1] == "4"
+        assert "--metrics" in argv
+        assert "--slot-prompt-similarity" in argv
+        assert argv[argv.index("--slot-prompt-similarity") + 1] == "0.5"
+        assert "--no-context-shift" in argv
+        # Extra args must appear before --host
+        assert argv.index("--no-context-shift") < argv.index("--host")
+
+        # 2) Explicitly disable cache_prompt and unset cache_ram/ctxcp/image_max_tokens/sampling
+        resp2 = client.post("/api/v1/models/qwen4-test/preview", json={
+            "cache_prompt": False,
+            "jinja": False,
+            "reasoning_preserve": True,
+            "unset_fields": ["cache_ram", "ctxcp", "image_max_tokens", "sampling"],
+        })
+        assert resp2.status_code == 200
+        argv2 = resp2.json()["argv"]
+        assert "--no-cache-prompt" in argv2
+        assert "--no-jinja" in argv2
+        assert "--reasoning-preserve" in argv2
+        assert "--cache-ram" not in argv2
+        assert "-ctxcp" not in argv2
+        assert "--image-max-tokens" not in argv2
+        assert "--temp" not in argv2
+        assert "--top-k" not in argv2
+
+
+def test_save_profile_persists_explicit_switches_and_unsets(model_root: Path, tmp_path: Path) -> None:
+    _make_llm_package(model_root)
+    with _make_client(model_root, tmp_path) as client:
+        put_resp = client.put("/api/v1/models/qwen4-test/profiles/default", json={
+            "context": 32768,
+            "cache_prompt": True,
+            "ctxcp": 4,
+            "jinja": True,
+            "reasoning_preserve": False,
+            "extra_args": ["--no-context-shift"],
+            "unset_fields": ["cache_ram", "sampling"],
+        })
+        assert put_resp.status_code == 200
+
+        detail = client.get("/api/v1/models/qwen4-test").json()
+        prof = detail["manifest"]["profiles"]["default"]
+        assert prof["cache_prompt"] is True
+        assert prof["ctxcp"] == 4
+        assert prof["jinja"] is True
+        assert prof["reasoning_preserve"] is False
+        assert prof["extra_args"] == ["--no-context-shift"]
+        assert "cache_ram" not in prof
+        assert "sampling" not in prof
+        assert "unset_fields" not in prof
+
+        preview = client.post("/api/v1/models/qwen4-test/preview", json={}).json()
+        argv = preview["argv"]
+        assert "--cache-prompt" in argv
+        assert "--cache-ram" not in argv
+        assert argv[argv.index("-ctxcp") + 1] == "4"
+        assert "--jinja" in argv
+        assert "--no-reasoning-preserve" in argv
+        assert "--no-context-shift" in argv
+        assert "--temp" not in argv
+
+
+def test_extra_args_rejects_protected_flags_and_control_chars(model_root: Path, tmp_path: Path) -> None:
+    pkg = _make_llm_package(model_root)
+    with _make_client(model_root, tmp_path) as client:
+        for bad in (["--port", "9999"], ["--host=127.0.0.1"], ["-m", "/etc/passwd"], ["bad\narg"]):
+            r = client.post("/api/v1/models/qwen4-test/preview", json={"extra_args": bad})
+            assert r.status_code == 422
+
+    bad_manifest = json.loads((pkg / "model.json").read_text(encoding="utf-8"))
+    bad_manifest["profiles"]["default"]["extra_args"] = ["--port", "9999"]
+    res = validate_manifest(bad_manifest, pkg)
+    assert not res.valid
+    assert any("protected flag" in err for err in res.errors)
+
+
+def test_ui_exposes_explicit_llama_switches(model_root: Path, tmp_path: Path) -> None:
+    _make_llm_package(model_root)
+    with _make_client(model_root, tmp_path) as client:
+        html = client.get("/").text
+        for elem_id in (
+            "cache-prompt",
+            "enable-cache-ram",
+            "cache-ram",
+            "enable-ctxcp",
+            "ctxcp",
+            "enable-cache-reuse",
+            "enable-image-max-tokens",
+            "jinja",
+            "reasoning-preserve",
+            "spec-draft-n-max",
+            "spec-draft-sampling",
+            "enable-parallel",
+            "enable-threads",
+            "enable-http-threads",
+            "extra-args",
+            "enable-sampling",
+        ):
+            assert f'id="{elem_id}"' in html
+
+
+def test_infer_manifest_sets_default_image_max_tokens_for_multimodal(tmp_path: Path) -> None:
+    from ax_model_manager.manifest import infer_manifest
+
+    pkg = write_model_package(tmp_path / "qwen-vl-demo", manifest=False)
+    manifest = infer_manifest(pkg)
+    assert manifest["profiles"]["default"]["image_max_tokens"] == 768
+    assert manifest["profiles"]["default"]["sampling"] == {"temperature": 0.0}
+
+    (pkg / "run.sh").write_text("#!/bin/sh\n./bin/llama-server --image-max-tokens 1024\n", encoding="utf-8")
+    manifest2 = infer_manifest(pkg)
+    assert manifest2["profiles"]["default"]["image_max_tokens"] == 1024

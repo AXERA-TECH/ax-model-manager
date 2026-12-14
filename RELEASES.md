@@ -1,5 +1,13 @@
 # Releases
 
+## 0.8.4 — 2026-12-14
+
+Explicit `llama-server` launch switches, unsettable profile fields, and multimodal / greedy defaults.
+
+- **`llama-server` 显式开关与反选支持**：启动接口、Profile 校验与 Web UI 新增 `--cache-prompt` / `--no-cache-prompt`、`--cache-ram`（支持 `-1` 不限 / `0` 关闭 / 自定义 MiB）、`-ctxcp`、`--cache-reuse`、`--image-max-tokens`、`--jinja` / `--no-jinja`、`--reasoning-preserve` / `--no-reasoning-preserve`、`--spec-draft-n-max`、`--spec-draft-sampling`、`-np`、`-t`、`--threads-http`、自定义采样开关以及带安全校验的 `extra_args`（禁止覆盖 `-m`/`--model`/`--host`/`--port`）；支持 `unset_fields` 显式取消指定参数以跟随 `llama-server` 内置默认
+- **多模态与贪心快路径默认值**：`infer_manifest` 对多模态模型自动从 `run.sh` 提取 `--image-max-tokens`（缺省为 `768`），通用 LLM 默认设置 `sampling.temperature = 0.0` 以启用 `greedy fast path` / `fused lm_head` 采样加速
+- 新增 5 项回归测试（共 116 个 pytest 用例）
+
 ## 0.8.3 — 2026-12-12
 
 Security hardening, lifecycle locking, embedded memory bounds, and ops script fixes.
