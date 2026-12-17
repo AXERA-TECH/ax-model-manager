@@ -1,5 +1,15 @@
 # Releases
 
+## 0.8.5 — 2026-12-17
+
+Native DFlash2 speculative decoding (`--spec-type draft-dflash`) and Qwen4 reasoning effort (`off` / `low` / `high` / `xhigh`) support across scanner, API, profiles, and Web UI.
+
+- **DFlash2 内核自动识别**：`scanner` 新增 `dflash_supported` 检测（校验 `kernels/dflash2-banks.json` 及其引用的 `.axmodel` 内核文件，或 `kernels/manifest.json` 中的 `dflash` 条目），在模型列表、详情接口与启动前校验中暴露，缺少 DFlash2 内核时拒绝启动并返回清晰提示
+- **通用投机解码配置 (`spec_type`)**：`manifest`、`/start`、`/preview` 与 Profile 保存新增 `spec_type`（`none` / `draft-mtp` / `draft-dflash`），与既有 `mtp` 布尔字段保持完全向后兼容；选择 `draft-dflash` 时默认下发 `--spec-type draft-dflash --spec-draft-n-max 7`；`infer_manifest` 支持从 `run.sh` + `dflash2-banks.json` 自动识别 DFlash2 默认配置，并在 `env` 白名单中支持 `GGML_AXERA_DFLASH_ADAPTIVE`
+- **Qwen4 思考强度档位兼容**：`reasoning_effort` 校验、API 参数与 Web UI 下拉框扩展支持 `off` / `low` / `medium` / `high` / `xhigh`（同时兼容 Qwen4 原生四档与 Qwen3.8）
+- **Web UI 投机解码选择器与状态展示**：启动弹窗将 MTP 下拉升级为「投机解码 (`--spec-type`)」，独立检测并启用/禁用 MTP 与 DFlash2 选项，切换模式时自动联动 Draft N 默认值（MTP `3` / DFlash2 `7`）与采样选项；概览、模型卡片与任务记录同步展示 `DFlash2` / `MTP` 状态标识
+- 新增 DFlash2 检测、启动校验、命令预览、Profile 持久化、Qwen4 `reasoning_effort` 与 UI 回归测试
+
 ## 0.8.4 — 2026-12-14
 
 Explicit `llama-server` launch switches, unsettable profile fields, and multimodal / greedy defaults.

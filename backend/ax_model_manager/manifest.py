@@ -18,15 +18,16 @@ ARTIFACT_KINDS = {
 }
 PROFILE_KEYS = {
     "context", "batch", "ubatch", "cache_prompt", "cache_ram", "ctxcp", "cache_reuse",
-    "jinja", "mtp", "spec_draft_n_max", "spec_draft_sampling",
+    "jinja", "mtp", "spec_type", "spec_draft_n_max", "spec_draft_sampling",
     "reasoning", "reasoning_effort", "reasoning_preserve",
     "image_max_tokens", "parallel", "port", "startup_timeout_seconds", "sampling",
     "metrics", "threads", "http_threads", "env", "extra_args",
 }
 # --reasoning is a tri-state switch; the effort level is a separate llama.cpp flag.
-# Qwen3.8's template only accepts low/medium/xhigh and raises on anything else.
+# Supports both Qwen3.8 (low/medium/xhigh) and Qwen4 (off/low/high/xhigh).
 REASONING_MODES = {"off", "on", "auto"}
-REASONING_EFFORT_LEVELS = {"default", "low", "medium", "xhigh"}
+REASONING_EFFORT_LEVELS = {"default", "off", "low", "medium", "high", "xhigh"}
+SPEC_TYPES = {"none", "draft-mtp", "draft-dflash"}
 SPEC_DRAFT_SAMPLING_MODES = {"greedy", "probabilistic"}
 PROTECTED_LLAMA_FLAGS = {"-m", "--model", "--host", "--port"}
 MAX_EXTRA_ARGS = 32
@@ -35,6 +36,7 @@ SUPPORTED_PROFILE_ENV = {
     "MALLOC_ARENA_MAX",
     "MALLOC_MMAP_THRESHOLD_",
     "MALLOC_TRIM_THRESHOLD_",
+    "GGML_AXERA_DFLASH_ADAPTIVE",
 }
 SAMPLING_KEYS = {
     "temperature", "top_k", "top_p", "min_p", "repeat_last_n",
@@ -197,6 +199,15 @@ def _validate_profiles(profiles: Any) -> tuple[dict[str, Any], list[str], list[s
                 errors.append(f"profiles.{name}.{bool_field} must be boolean")
             elif bool_field in profile:
                 clean[bool_field] = profile[bool_field]
+
+        if "spec_type" in profile:
+            if profile["spec_type"] not in SPEC_TYPES:
+                errors.append(
+                    f"profiles.{name}.spec_type must be one of: "
+                    f"{', '.join(sorted(SPEC_TYPES))}"
+                )
+            else:
+                clean["spec_type"] = profile["spec_type"]
 
         if "spec_draft_sampling" in profile:
             if profile["spec_draft_sampling"] not in SPEC_DRAFT_SAMPLING_MODES:
@@ -654,6 +665,13 @@ def infer_manifest(model_dir: Path) -> dict[str, Any]:
     if "image" in capabilities:
         img_match = re.search(r"--image-max-tokens\s+(\d+)", package_text)
         default_profile["image_max_tokens"] = int(img_match.group(1)) if img_match else 768
+    if "draft-dflash" in package_text and (model_dir / "kernels" / "dflash2-banks.json").is_file():
+        default_profile["spec_type"] = "draft-dflash"
+        dflash_n_match = re.search(
+            r"--spec-type\s+draft-dflash[^\n]*--spec-draft-n-max\s+(\d+)",
+            package_text,
+        )
+        default_profile["spec_draft_n_max"] = int(dflash_n_match.group(1)) if dflash_n_match else 7
 
     # OCR / ASR / TTS packages are intentionally treated as stable packages.
     # Their launch semantics differ from general LLM packages, so infer their

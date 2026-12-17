@@ -25,6 +25,7 @@ from .manifest import (
     MAX_EXTRA_ARG_LENGTH,
     MAX_EXTRA_ARGS,
     PROTECTED_LLAMA_FLAGS,
+    SPEC_TYPES,
     is_safe_id,
     validate_manifest,
 )
@@ -51,10 +52,49 @@ class SamplingInput(BaseModel):
 
 UNSET_ALLOWED_FIELDS = {
     "batch", "ubatch", "cache_prompt", "cache_ram", "ctxcp", "cache_reuse",
-    "jinja", "reasoning_preserve", "image_max_tokens",
+    "jinja", "mtp", "spec_type", "reasoning_preserve", "image_max_tokens",
     "spec_draft_n_max", "spec_draft_sampling",
     "parallel", "threads", "http_threads", "sampling", "extra_args",
 }
+
+
+def _resolve_spec_type(profile: dict[str, Any]) -> str | None:
+    spec_type = profile.get("spec_type")
+    if spec_type in SPEC_TYPES:
+        return str(spec_type)
+    if "mtp" in profile:
+        return "draft-mtp" if profile["mtp"] else "none"
+    return None
+
+
+def _merge_profile(
+    base_profile: dict[str, Any],
+    overrides: dict[str, Any],
+) -> dict[str, Any]:
+    profile = dict(base_profile)
+    for field_name in overrides.get("unset_fields") or []:
+        profile.pop(field_name, None)
+    profile.update({
+        key: value
+        for key, value in overrides.items()
+        if value is not None and key not in {"sampling", "unset_fields"}
+    })
+    if overrides.get("spec_type") is not None:
+        profile["spec_type"] = overrides["spec_type"]
+        profile["mtp"] = overrides["spec_type"] == "draft-mtp"
+    elif overrides.get("mtp") is not None:
+        profile["mtp"] = bool(overrides["mtp"])
+        profile["spec_type"] = "draft-mtp" if overrides["mtp"] else "none"
+    if overrides.get("sampling") is not None:
+        profile["sampling"] = {
+            **profile.get("sampling", {}),
+            **{
+                key: value
+                for key, value in overrides["sampling"].items()
+                if value is not None
+            },
+        }
+    return profile
 
 
 def _validate_extra_args_list(value: list[str] | None) -> list[str] | None:
@@ -98,13 +138,14 @@ class StartRequest(BaseModel):
     cache_reuse: int | None = Field(default=None, ge=0, le=1_000_000)
     jinja: bool | None = None
     mtp: bool | None = None
+    spec_type: str | None = Field(default=None, pattern="^(none|draft-mtp|draft-dflash)$")
     spec_draft_n_max: int | None = Field(default=None, ge=1, le=16)
     spec_draft_sampling: str | None = Field(default=None, pattern="^(greedy|probabilistic)$")
     metrics: bool | None = None
     reasoning: str | None = Field(default=None, pattern="^(off|on|auto)$")
     reasoning_effort: str | None = Field(
         default=None,
-        pattern="^(default|low|medium|xhigh)$",
+        pattern="^(default|off|low|medium|high|xhigh)$",
     )
     reasoning_preserve: bool | None = None
     image_max_tokens: int | None = Field(default=None, ge=0, le=100_000)
@@ -160,13 +201,14 @@ class ProfileInput(BaseModel):
     cache_reuse: int | None = Field(default=None, ge=0, le=1_000_000)
     jinja: bool | None = None
     mtp: bool | None = None
+    spec_type: str | None = Field(default=None, pattern="^(none|draft-mtp|draft-dflash)$")
     spec_draft_n_max: int | None = Field(default=None, ge=1, le=16)
     spec_draft_sampling: str | None = Field(default=None, pattern="^(greedy|probabilistic)$")
     metrics: bool | None = None
     reasoning: str | None = Field(default=None, pattern="^(off|on|auto)$")
     reasoning_effort: str | None = Field(
         default=None,
-        pattern="^(default|low|medium|xhigh)$",
+        pattern="^(default|off|low|medium|high|xhigh)$",
     )
     reasoning_preserve: bool | None = None
     image_max_tokens: int | None = Field(default=None, ge=0, le=100_000)
@@ -817,6 +859,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for field_name in body.unset_fields or []:
             existing_profile.pop(field_name, None)
         clean = body.model_dump(exclude_none=True, exclude={"unset_fields"})
+        if "spec_type" in clean:
+            clean["mtp"] = clean["spec_type"] == "draft-mtp"
+        elif "mtp" in clean:
+            existing_profile.pop("spec_type", None)
         if "sampling" in clean and clean["sampling"] is not None:
             incoming_sampling = {
                 key: value for key, value in clean["sampling"].items()
@@ -1283,23 +1329,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if binary is None or model is None:
             raise RuntimeError("binary or model artifact is missing")
 
-        profile = dict(record["manifest"].get("profiles", {}).get(profile_name, {}))
-        for field_name in overrides.get("unset_fields") or []:
-            profile.pop(field_name, None)
-        profile.update({
-            key: value
-            for key, value in overrides.items()
-            if value is not None and key not in {"sampling", "unset_fields"}
-        })
-        if overrides.get("sampling") is not None:
-            profile["sampling"] = {
-                **profile.get("sampling", {}),
-                **{
-                    key: value
-                    for key, value in overrides["sampling"].items()
-                    if value is not None
-                },
-            }
+        profile = _merge_profile(
+            record["manifest"].get("profiles", {}).get(profile_name, {}),
+            overrides,
+        )
         sampling = profile.get("sampling", {})
         capabilities = set(record.get("capabilities", []))
         is_voxcpm2 = acoustic is not None
@@ -1367,8 +1400,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             and profile.get("reasoning_effort") not in (None, "default")
         ):
             argv.extend(["--reasoning-effort", str(profile["reasoning_effort"])])
-        if not is_voxcpm2 and not is_asr_server and "mtp" in profile:
-            if profile["mtp"]:
+        effective_spec = _resolve_spec_type(profile)
+        if not is_voxcpm2 and not is_asr_server and effective_spec is not None:
+            if effective_spec == "draft-dflash":
+                argv.extend([
+                    "--spec-type", "draft-dflash",
+                    "--spec-draft-n-max", str(profile.get("spec_draft_n_max", 7)),
+                ])
+                if "spec_draft_sampling" in profile:
+                    argv.extend(["--spec-draft-sampling", str(profile["spec_draft_sampling"])])
+            elif effective_spec == "draft-mtp":
                 argv.extend([
                     "--spec-type", "draft-mtp",
                     "--spec-draft-n-max", str(profile.get("spec_draft_n_max", 3)),
@@ -1601,13 +1642,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         default_port = launch.get("default_port")
         health_path = str(launch.get("health_path") or "/health")
         profile_config = profiles[body.profile]
-        effective_mtp = body.mtp if body.mtp is not None else bool(profile_config.get("mtp"))
-        if effective_mtp and not record.get("mtp_supported", False):
+        merged_profile = _merge_profile(
+            profile_config,
+            body.model_dump(exclude={"profile", "port", "force", "debug_busy"}),
+        )
+        effective_spec = _resolve_spec_type(merged_profile)
+        effective_mtp = effective_spec == "draft-mtp"
+        if effective_spec == "draft-mtp" and not record.get("mtp_supported", False):
             raise HTTPException(
                 status_code=400,
                 detail={
                     "message": "this model's kernels do not include MTP",
                     "hint": "disable MTP or use a package that ships an mtp kernel",
+                },
+            )
+        if effective_spec == "draft-dflash" and not record.get("dflash_supported", False):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "message": "this model's kernels do not include DFlash2",
+                    "hint": "disable DFlash2 or use a package that ships dflash2 kernels",
                 },
             )
 
@@ -1647,6 +1701,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 port=port,
                 profile=body.profile,
                 mtp=effective_mtp,
+                spec_type=effective_spec,
                 health_path=health_path,
             )
 

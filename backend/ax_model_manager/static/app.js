@@ -11,6 +11,7 @@ let launchModel = null;
 let launchMode = 'start';
 let launchManifest = null;
 let launchMtpSupported = true;
+let launchDflashSupported = false;
 let currentDemoUrl = '';
 let currentConfig = {};
 let selectedApiModel = null;
@@ -151,6 +152,13 @@ function publicRuntimeOrigin(port) {
   return `${protocol}//${location.hostname}:${port}`;
 }
 
+function specModeLabel(active) {
+  if (!active) return '';
+  if (active.spec_type === 'draft-dflash') return 'DFlash2';
+  if (active.spec_type === 'draft-mtp' || active.mtp) return 'MTP';
+  return '';
+}
+
 function liteWebUiUrl(activeModel) {
   const active = activeModel?.active_job;
   if (!active?.port) return '';
@@ -164,6 +172,9 @@ function liteWebUiUrl(activeModel) {
   if (Number.isFinite(context) && context > 0) url.searchParams.set('ctx', String(context));
   if (active.mtp !== undefined && active.mtp !== null) {
     url.searchParams.set('mtp', active.mtp ? '1' : '0');
+  }
+  if (active.spec_type) {
+    url.searchParams.set('spec', active.spec_type);
   }
   // LiteWebUI is on a different origin than the Manager; use the read-only
   // CORS-enabled snapshot so the chat status strip can display live data.
@@ -243,9 +254,10 @@ function renderActiveApi(models) {
   const state = active.state || 'unknown';
 
   statePill.className = `pill ${stateClass(state)}`;
-  const mtpSuffix = active.mtp ? ' · MTP' : '';
+  const specLabel = specModeLabel(active);
+  const specSuffix = specLabel ? ` · ${specLabel}` : '';
   statePill.textContent = activeModels.length === 1
-    ? `${selected.name} · ${stateLabel(state)}${mtpSuffix}`
+    ? `${selected.name} · ${stateLabel(state)}${specSuffix}`
     : `${activeModels.length} 个运行时`;
 
   const tabs = document.createElement('div');
@@ -306,7 +318,7 @@ function renderActiveApi(models) {
   const configNode = document.createElement('div');
   configNode.className = 'message';
   configNode.style.margin = '0';
-  configNode.textContent = `MTP ${active.mtp ? '开启' : '关闭'} · profile ${active.profile || 'default'}`;
+  configNode.textContent = `投机解码 ${specLabel || '关闭'} · profile ${active.profile || 'default'}`;
 
   const actions = [
     copyButton(base, '复制 Base URL'),
@@ -384,9 +396,10 @@ function renderLiteWebUi(models) {
   const active = activeModel.active_job;
   const state = active.state || 'unknown';
   statePill.className = `pill ${stateClass(state)}`;
-  const mtpSuffix = active.mtp ? ' · MTP' : '';
+  const specLabel = specModeLabel(active);
+  const specSuffix = specLabel ? ` · ${specLabel}` : '';
   statePill.textContent = activeModels.length === 1
-    ? `${activeModel.name} · ${stateLabel(state)}${mtpSuffix}`
+    ? `${activeModel.name} · ${stateLabel(state)}${specSuffix}`
     : `${activeModels.length} 个运行时 · 首个 ${activeModel.name}`;
 
   openLink.classList.remove('hidden');
@@ -745,7 +758,7 @@ function renderModels(models, config = {}) {
       model.runtime_type === 'task' ? '一次性任务' : '',
       ...(model.profiles || []),
       active?.port && !stopping ? `:${active.port}` : '',
-      active?.mtp ? 'MTP' : '',
+      specModeLabel(active),
     ].filter(Boolean)) {
       const pill = document.createElement('span');
       pill.className = 'pill';
@@ -1244,11 +1257,17 @@ async function openModelDialog(model) {
         ['默认输出', detail.defaults?.max_output_tokens?.toLocaleString() || '—'],
         ['KV 缓存', detail.defaults?.kv_cache_quantization || '—'],
         ['注意力', detail.defaults?.attention_quantization || '—'],
-        ['投机解码', detail.defaults?.speculative?.enabled === undefined
-          ? '—'
-          : detail.defaults.speculative.enabled
+        ['投机解码', (() => {
+          const supported = [
+            detail.dflash_supported ? 'DFlash2' : '',
+            detail.mtp_supported ? 'MTP' : '',
+          ].filter(Boolean);
+          if (supported.length) return `支持 ${supported.join(' / ')}`;
+          if (detail.defaults?.speculative?.enabled === undefined) return '—';
+          return detail.defaults.speculative.enabled
             ? detail.defaults.speculative.type || '启用'
-            : '关闭'],
+            : '关闭';
+        })()],
       ]),
       ['能力', (detail.capabilities || []).join(', ') || '—'],
       ['Profile', (detail.profiles || []).join(', ') || '—'],
@@ -1519,9 +1538,10 @@ function syncLaunchFieldStates() {
     const input = $(inputId);
     if (check && input) input.disabled = !check.checked;
   }
-  const mtpOn = $('mtp')?.value === 'on' && !$('mtp')?.disabled;
-  if ($('spec-draft-n-max')) $('spec-draft-n-max').disabled = !mtpOn;
-  if ($('spec-draft-sampling')) $('spec-draft-sampling').disabled = !mtpOn;
+  const specMode = !$('mtp')?.disabled ? ($('mtp')?.value || 'off') : 'off';
+  const specOn = specMode === 'on' || specMode === 'dflash';
+  if ($('spec-draft-n-max')) $('spec-draft-n-max').disabled = !specOn;
+  if ($('spec-draft-sampling')) $('spec-draft-sampling').disabled = specMode !== 'on';
   const samplingOn = Boolean($('enable-sampling')?.checked);
   const samplingGrid = $('sampling-grid');
   if (samplingGrid) {
@@ -1531,15 +1551,33 @@ function syncLaunchFieldStates() {
   }
 }
 
+function onSpecTypeChanged() {
+  const mode = $('mtp')?.value || 'off';
+  const nMaxEl = $('spec-draft-n-max');
+  if (nMaxEl) {
+    const current = Number(nMaxEl.value);
+    if (mode === 'dflash' && (!current || current === 3)) {
+      nMaxEl.value = '7';
+    } else if (mode === 'on' && (!current || current === 7)) {
+      nMaxEl.value = '3';
+    }
+  }
+  syncLaunchFieldStates();
+}
+
 function currentLaunchPayload() {
   const ctxVal = finiteNumber($('context').value, 32768);
   const unsetFields = [];
+  const specMode = !$('mtp')?.disabled ? ($('mtp')?.value || 'off') : 'off';
+  const specTypeMap = { off: 'none', on: 'draft-mtp', dflash: 'draft-dflash' };
+  const specType = specTypeMap[specMode] || 'none';
   const payload = {
     profile: $('profile').value || 'default',
     context: ctxVal > 0 ? ctxVal : 32768,
     batch: $('batch').value === '' ? null : Number($('batch').value),
     ubatch: $('ubatch').value === '' ? null : Number($('ubatch').value),
-    mtp: $('mtp').value === 'on',
+    mtp: specMode === 'on',
+    spec_type: specType,
     metrics: $('metrics').checked,
     reasoning: $('reasoning').value || 'off',
     reasoning_effort: $('reasoning-effort').value || 'default',
@@ -1571,10 +1609,14 @@ function currentLaunchPayload() {
     }
   }
 
-  if (payload.mtp) {
-    const nMax = finiteNumber($('spec-draft-n-max')?.value, 3);
-    payload.spec_draft_n_max = nMax;
+  if (specMode === 'dflash') {
+    payload.spec_draft_n_max = finiteNumber($('spec-draft-n-max')?.value, 7);
+    unsetFields.push('spec_draft_sampling');
+  } else if (specMode === 'on') {
+    payload.spec_draft_n_max = finiteNumber($('spec-draft-n-max')?.value, 3);
     payload.spec_draft_sampling = $('spec-draft-sampling')?.value || 'greedy';
+  } else {
+    unsetFields.push('spec_draft_n_max', 'spec_draft_sampling');
   }
 
   const extraArgs = parseExtraArgsText($('extra-args')?.value);
@@ -1640,8 +1682,17 @@ function applyLaunchProfile(name) {
     $(inputId).value = hasVal ? String(profile[fieldName]) : (fieldName === 'parallel' ? '1' : '');
   }
 
-  $('mtp').value = launchMtpSupported && Boolean(profile.mtp) ? 'on' : 'off';
-  $('spec-draft-n-max').value = String(profile.spec_draft_n_max ?? 3);
+  let specUiValue = 'off';
+  if (profile.spec_type === 'draft-dflash' && launchDflashSupported) {
+    specUiValue = 'dflash';
+  } else if (profile.spec_type === 'draft-mtp' && launchMtpSupported) {
+    specUiValue = 'on';
+  } else if (!profile.spec_type && Boolean(profile.mtp) && launchMtpSupported) {
+    specUiValue = 'on';
+  }
+  $('mtp').value = specUiValue;
+  const defaultDraftN = specUiValue === 'dflash' ? 7 : 3;
+  $('spec-draft-n-max').value = String(profile.spec_draft_n_max ?? defaultDraftN);
   $('spec-draft-sampling').value = profile.spec_draft_sampling || 'greedy';
   $('metrics').checked = Boolean(profile.metrics);
   $('reasoning').value = ['off', 'on', 'auto'].includes(profile.reasoning) ? profile.reasoning : 'off';
@@ -1676,12 +1727,30 @@ async function openLaunchDialog(model, mode = 'start') {
     launchMode = mode;
     launchManifest = detail.manifest || {};
     launchMtpSupported = detail.mtp_supported !== false;
+    launchDflashSupported = Boolean(detail.dflash_supported);
     const mtpInput = $('mtp');
-    mtpInput.disabled = !launchMtpSupported;
+    const mtpOpt = mtpInput.querySelector('option[value="on"]');
+    const dflashOpt = mtpInput.querySelector('option[value="dflash"]');
+    if (mtpOpt) {
+      mtpOpt.disabled = !launchMtpSupported;
+      mtpOpt.textContent = launchMtpSupported ? 'MTP (draft-mtp)' : 'MTP (draft-mtp · 不支持)';
+    }
+    if (dflashOpt) {
+      dflashOpt.disabled = !launchDflashSupported;
+      dflashOpt.textContent = launchDflashSupported ? 'DFlash2 (draft-dflash)' : 'DFlash2 (draft-dflash · 不支持)';
+    }
+    const anySpecSupported = launchMtpSupported || launchDflashSupported;
+    mtpInput.disabled = !anySpecSupported;
     const mtpLabel = mtpInput.closest('label');
     if (mtpLabel) {
-      mtpLabel.title = launchMtpSupported ? '' : '该模型的 kernels 不包含 MTP，无法开启';
-      mtpLabel.style.opacity = launchMtpSupported ? '' : '0.45';
+      mtpLabel.title = anySpecSupported
+        ? (launchDflashSupported && launchMtpSupported
+          ? '该模型同时支持 DFlash2 与 MTP 投机解码'
+          : launchDflashSupported
+            ? '该模型支持 DFlash2 投机解码'
+            : '该模型仅支持 MTP 投机解码（不含 DFlash2 kernels）')
+        : '该模型的 kernels 不包含 MTP 或 DFlash2，无法开启投机解码';
+      mtpLabel.style.opacity = anySpecSupported ? '' : '0.45';
     }
     launchPreviewCommand = '';
     $('launch-preview-bar').classList.add('hidden');
@@ -2036,7 +2105,7 @@ $('launch-preview').onclick = previewLaunchCommand;
 for (const [checkId] of TOGGLE_NUMBER_FIELDS) {
   if ($(checkId)) $(checkId).onchange = syncLaunchFieldStates;
 }
-if ($('mtp')) $('mtp').onchange = syncLaunchFieldStates;
+if ($('mtp')) $('mtp').onchange = onSpecTypeChanged;
 if ($('enable-sampling')) $('enable-sampling').onchange = syncLaunchFieldStates;
 $('copy-launch-command').onclick = () => {
   if (launchPreviewCommand) copyText(launchPreviewCommand, $('copy-launch-command'));

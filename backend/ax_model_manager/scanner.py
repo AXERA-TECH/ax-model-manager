@@ -96,6 +96,51 @@ def _mtp_supported(model_dir: Path) -> bool:
     return any("mtp" in str(name).lower() for name in names)
 
 
+def _dflash_supported(model_dir: Path) -> bool:
+    """Whether the package ships DFlash2 speculative decoding kernels.
+
+    DFlash2 packages ship ``kernels/dflash2-banks.json`` referencing their
+    compiled ``.axmodel`` kernels (and/or a ``dflash`` entry in
+    ``kernels/manifest.json``). Checking before launch prevents llama-server
+    from aborting at load time on packages without DFlash2 artifacts.
+    """
+
+    kernels_dir = model_dir / "kernels"
+    if not kernels_dir.is_dir():
+        return False
+
+    banks_path = kernels_dir / "dflash2-banks.json"
+    if banks_path.is_file():
+        try:
+            data = json.loads(banks_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        kernels = data.get("kernels") if isinstance(data, dict) else None
+        if isinstance(kernels, dict) and kernels:
+            return all(
+                isinstance(filename, str)
+                and bool(filename)
+                and (kernels_dir / filename).is_file()
+                for filename in kernels.values()
+            )
+        return any(item.is_file() for item in kernels_dir.glob("*dflash*.axmodel"))
+
+    manifest_path = kernels_dir / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        kernels = data.get("kernels") or {}
+        names = kernels.keys() if isinstance(kernels, dict) else [
+            item.get("name") for item in kernels if isinstance(item, dict)
+        ]
+        if any("dflash" in str(name).lower() for name in names):
+            return True
+
+    return False
+
+
 def inspect_model_directory(
     model_root: Path,
     directory: Path,
@@ -182,6 +227,7 @@ def inspect_model_directory(
         "estimated_cmm_mb": normalized.get("estimated_cmm_mb"),
         "profiles": profile_names,
         "mtp_supported": _mtp_supported(model_dir),
+        "dflash_supported": _dflash_supported(model_dir),
         "size_bytes": size_bytes,
         "file_count": file_count,
         "artifacts": artifact_reports,

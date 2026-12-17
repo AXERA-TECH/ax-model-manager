@@ -32,6 +32,7 @@ class Job:
     events: list[dict[str, Any]] = field(default_factory=list)
     profile: str | None = None
     mtp: bool | None = None
+    spec_type: str | None = None
     health_path: str | None = None
 
     def public(self) -> dict[str, Any]:
@@ -53,6 +54,7 @@ class Job:
             "exit_code": self.exit_code,
             "profile": self.profile,
             "mtp": self.mtp,
+            "spec_type": self.spec_type,
             "events": list(self.events),
         }
 

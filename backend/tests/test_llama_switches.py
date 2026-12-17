@@ -204,3 +204,134 @@ def test_infer_manifest_sets_default_image_max_tokens_for_multimodal(tmp_path: P
     (pkg / "run.sh").write_text("#!/bin/sh\n./bin/llama-server --image-max-tokens 1024\n", encoding="utf-8")
     manifest2 = infer_manifest(pkg)
     assert manifest2["profiles"]["default"]["image_max_tokens"] == 1024
+
+
+def _add_dflash2_kernels(pkg: Path) -> None:
+    kernels_dir = pkg / "kernels"
+    kernels_dir.mkdir(exist_ok=True)
+    kernel_map = {
+        "draft": "qwen4_dflash2_draft_fused_v248320.axmodel",
+        "ctx_prefill": "qwen4_dflash2_ctx_prefill_c256.axmodel",
+        "verify8": "qwen4_verify8_fused_v248320.axmodel",
+        "tap_prefill": "qwen4_dflash2_tap_prefill_c256.axmodel",
+        "lm_head8": "qwen4_lm_head8_v248320.axmodel",
+    }
+    (kernels_dir / "dflash2-banks.json").write_text(
+        json.dumps({"format": 1, "block_size": 8, "kernels": kernel_map}),
+        encoding="utf-8",
+    )
+    for filename in kernel_map.values():
+        (kernels_dir / filename).write_bytes(b"dflash")
+
+
+def test_dflash2_detection_preview_profile_and_validation(model_root: Path, tmp_path: Path) -> None:
+    pkg = _make_llm_package(model_root, name="qwen4-dflash")
+    # Without DFlash2 kernels, scanner reports dflash_supported=False and /start rejects draft-dflash
+    with _make_client(model_root, tmp_path) as client:
+        detail = client.get("/api/v1/models/qwen4-dflash").json()
+        assert detail["dflash_supported"] is False
+
+        bad_start = client.post(
+            "/api/v1/models/qwen4-dflash/start",
+            json={"spec_type": "draft-dflash"},
+        )
+        assert bad_start.status_code == 400
+        assert "DFlash2" in bad_start.json()["detail"]["message"]
+
+        # Preview still formats draft-dflash with default n_max=7 and custom n_max
+        prev_default = client.post(
+            "/api/v1/models/qwen4-dflash/preview",
+            json={"spec_type": "draft-dflash"},
+        )
+        assert prev_default.status_code == 200
+        argv = prev_default.json()["argv"]
+        assert argv[argv.index("--spec-type") + 1] == "draft-dflash"
+        assert argv[argv.index("--spec-draft-n-max") + 1] == "7"
+        assert "--spec-draft-sampling" not in argv
+
+        prev_custom = client.post(
+            "/api/v1/models/qwen4-dflash/preview",
+            json={"spec_type": "draft-dflash", "spec_draft_n_max": 5},
+        )
+        assert prev_custom.status_code == 200
+        argv2 = prev_custom.json()["argv"]
+        assert argv2[argv2.index("--spec-type") + 1] == "draft-dflash"
+        assert argv2[argv2.index("--spec-draft-n-max") + 1] == "5"
+
+        # Add full DFlash2 kernel bundle and rescan
+        _add_dflash2_kernels(pkg)
+        client.post("/api/v1/models/scan")
+        detail2 = client.get("/api/v1/models/qwen4-dflash").json()
+        assert detail2["dflash_supported"] is True
+
+        # Save draft-dflash to profile and verify persistence + default preview
+        put_resp = client.put(
+            "/api/v1/models/qwen4-dflash/profiles/default",
+            json={"spec_type": "draft-dflash", "spec_draft_n_max": 7},
+        )
+        assert put_resp.status_code == 200
+        saved_prof = client.get("/api/v1/models/qwen4-dflash").json()["manifest"]["profiles"]["default"]
+        assert saved_prof["spec_type"] == "draft-dflash"
+        assert saved_prof["spec_draft_n_max"] == 7
+        assert saved_prof["mtp"] is False
+
+        prev_saved = client.post("/api/v1/models/qwen4-dflash/preview", json={}).json()["argv"]
+        assert prev_saved[prev_saved.index("--spec-type") + 1] == "draft-dflash"
+        assert prev_saved[prev_saved.index("--spec-draft-n-max") + 1] == "7"
+
+        # Switching back to none via spec_type overrides saved draft-dflash
+        prev_off = client.post(
+            "/api/v1/models/qwen4-dflash/preview",
+            json={"spec_type": "none"},
+        ).json()["argv"]
+        assert prev_off[prev_off.index("--spec-type") + 1] == "none"
+
+        # UI exposes draft-dflash option inside the speculative selector
+        html = client.get("/").text
+        assert 'value="dflash"' in html
+
+
+def test_dflash2_incomplete_bundle_and_infer_manifest(tmp_path: Path) -> None:
+    from ax_model_manager.manifest import infer_manifest
+    from ax_model_manager.scanner import _dflash_supported
+
+    pkg = write_model_package(tmp_path / "qwen4-dflash-infer", manifest=False)
+    # Missing referenced kernel file -> dflash_supported must be False
+    (pkg / "kernels" / "dflash2-banks.json").write_text(
+        json.dumps({"format": 1, "kernels": {"draft": "missing.axmodel"}}),
+        encoding="utf-8",
+    )
+    assert _dflash_supported(pkg) is False
+
+    # Complete kernel bundle + run.sh with draft-dflash -> detected & inferred
+    _add_dflash2_kernels(pkg)
+    assert _dflash_supported(pkg) is True
+    (pkg / "run.sh").write_text(
+        "#!/bin/sh\n./bin/llama-server --spec-type draft-dflash --spec-draft-n-max 7\n",
+        encoding="utf-8",
+    )
+    manifest = infer_manifest(pkg)
+    assert manifest["profiles"]["default"]["spec_type"] == "draft-dflash"
+    assert manifest["profiles"]["default"]["spec_draft_n_max"] == 7
+
+
+def test_dflash2_start_records_job_spec_type(model_root: Path, tmp_path: Path) -> None:
+    pkg = _make_llm_package(model_root, name="qwen4-dflash-run")
+    _add_dflash2_kernels(pkg)
+    settings = Settings(
+        model_root=model_root,
+        data_dir=tmp_path / "data",
+        read_only=False,
+        enable_control=True,
+        process_backend="fake-subprocess",
+    )
+    with TestClient(create_app(settings)) as client:
+        resp = client.post(
+            "/api/v1/models/qwen4-dflash-run/start",
+            json={"spec_type": "draft-dflash", "spec_draft_n_max": 7},
+        )
+        assert resp.status_code == 200
+        job = resp.json()["job"]
+        assert job["spec_type"] == "draft-dflash"
+        assert job["mtp"] is False
+        client.post("/api/v1/models/qwen4-dflash-run/stop", json={"timeout_seconds": 5})

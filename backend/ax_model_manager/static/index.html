@@ -379,13 +379,14 @@
         <h2>推理、模板与投机解码</h2>
       </div>
       <div class="form-grid" data-llama-only>
-        <label>MTP (--spec-type)
-          <select id="mtp" aria-label="MTP">
-            <option value="off" selected>关闭 (off)</option>
-            <option value="on">开启 (draft-mtp)</option>
+        <label>投机解码 (--spec-type)
+          <select id="mtp" aria-label="Speculative decoding">
+            <option value="off" selected>关闭 (none)</option>
+            <option value="on">MTP (draft-mtp)</option>
+            <option value="dflash">DFlash2 (draft-dflash)</option>
           </select>
         </label>
-        <label>MTP Draft N (--spec-draft-n-max)
+        <label>Draft N (--spec-draft-n-max)
           <input id="spec-draft-n-max" type="number" min="1" max="16" value="3">
         </label>
         <label>MTP 采样 (--spec-draft-sampling)
@@ -404,8 +405,10 @@
         <label>思考强度 (--reasoning-effort)
           <select id="reasoning-effort" aria-label="Reasoning effort">
             <option value="default" selected>默认 (default)</option>
+            <option value="off">关闭 (off)</option>
             <option value="low">低 (low)</option>
             <option value="medium">中 (medium)</option>
+            <option value="high">高 (high)</option>
             <option value="xhigh">极高 (xhigh)</option>
           </select>
         </label>

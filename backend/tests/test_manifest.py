@@ -381,8 +381,8 @@ def test_reasoning_profile_accepts_tristate_and_effort(tmp_path: Path) -> None:
     assert not bad.valid
     assert any("reasoning_effort" in item for item in bad.errors)
 
-    # Qwen3.8's template only accepts low/medium/xhigh and raises on anything else.
-    base["profiles"] = {"default": {"reasoning": "on", "reasoning_effort": "high"}}
-    bad = validate_manifest(base, tmp_path)
-    assert not bad.valid
-    assert any("reasoning_effort" in item for item in bad.errors)
+    # Supports Qwen4 (off/low/high/xhigh) alongside Qwen3.8 (low/medium/xhigh).
+    for level in ("off", "low", "medium", "high", "xhigh"):
+        base["profiles"] = {"default": {"reasoning": "on", "reasoning_effort": level}}
+        ok_level = validate_manifest(base, tmp_path)
+        assert ok_level.valid, (level, ok_level.errors)
