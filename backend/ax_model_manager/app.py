@@ -52,7 +52,7 @@ class SamplingInput(BaseModel):
 
 UNSET_ALLOWED_FIELDS = {
     "batch", "ubatch", "cache_prompt", "cache_ram", "ctxcp", "cache_reuse",
-    "jinja", "mtp", "spec_type", "reasoning_preserve", "image_max_tokens",
+    "jinja", "mtp", "spec_type", "reasoning_preserve", "ple_cmm", "image_max_tokens",
     "spec_draft_n_max", "spec_draft_sampling",
     "parallel", "threads", "http_threads", "sampling", "extra_args",
 }
@@ -148,6 +148,7 @@ class StartRequest(BaseModel):
         pattern="^(default|off|low|medium|high|xhigh)$",
     )
     reasoning_preserve: bool | None = None
+    ple_cmm: str | None = Field(default=None, pattern="^(default|auto|on|off)$")
     image_max_tokens: int | None = Field(default=None, ge=0, le=100_000)
     parallel: int | None = Field(default=None, ge=1, le=16)
     threads: int | None = Field(default=None, ge=1, le=1024)
@@ -211,6 +212,7 @@ class ProfileInput(BaseModel):
         pattern="^(default|off|low|medium|high|xhigh)$",
     )
     reasoning_preserve: bool | None = None
+    ple_cmm: str | None = Field(default=None, pattern="^(default|auto|on|off)$")
     image_max_tokens: int | None = Field(default=None, ge=0, le=100_000)
     parallel: int | None = Field(default=None, ge=1, le=16)
     threads: int | None = Field(default=None, ge=1, le=1024)
@@ -1472,6 +1474,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         for key, value in profile.get("env", {}).items():
             env[str(key)] = str(value)
+        ple_cmm = profile.get("ple_cmm")
+        if ple_cmm == "auto":
+            env["GGML_AXERA_Q4E_PLE_CMM"] = "auto"
+        elif ple_cmm == "on":
+            env["GGML_AXERA_Q4E_PLE_CMM"] = "1"
+        elif ple_cmm == "off":
+            env["GGML_AXERA_Q4E_PLE_CMM"] = "0"
         if kernels is not None:
             env["GGML_AXERA_KERNEL_DIR"] = str(kernels)
         return ProcessSpec(

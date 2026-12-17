@@ -141,6 +141,15 @@ def _dflash_supported(model_dir: Path) -> bool:
     return False
 
 
+def _ple_cmm_supported(model_dir: Path) -> bool:
+    """Whether the package uses Qwen4 PLE embeddings (GGML_AXERA_Q4E_PLE_CMM)."""
+
+    kernels_dir = model_dir / "kernels"
+    if not kernels_dir.is_dir():
+        return False
+    return (kernels_dir / "qwen4exp.json").is_file() or (kernels_dir / "ple.axmodel").is_file()
+
+
 def inspect_model_directory(
     model_root: Path,
     directory: Path,
@@ -228,6 +237,7 @@ def inspect_model_directory(
         "profiles": profile_names,
         "mtp_supported": _mtp_supported(model_dir),
         "dflash_supported": _dflash_supported(model_dir),
+        "ple_cmm_supported": _ple_cmm_supported(model_dir),
         "size_bytes": size_bytes,
         "file_count": file_count,
         "artifacts": artifact_reports,

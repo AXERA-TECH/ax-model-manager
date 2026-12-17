@@ -335,3 +335,69 @@ def test_dflash2_start_records_job_spec_type(model_root: Path, tmp_path: Path) -
         assert job["spec_type"] == "draft-dflash"
         assert job["mtp"] is False
         client.post("/api/v1/models/qwen4-dflash-run/stop", json={"timeout_seconds": 5})
+
+
+def test_ple_cmm_detection_preview_env_and_profile_persistence(model_root: Path, tmp_path: Path) -> None:
+    plain_pkg = _make_llm_package(model_root, name="plain-llm")
+    qwen4_pkg = _make_llm_package(model_root, name="qwen4-ple")
+    (qwen4_pkg / "kernels" / "qwen4exp.json").write_text("{}", encoding="utf-8")
+
+    settings = Settings(
+        model_root=model_root,
+        data_dir=tmp_path / "data",
+        read_only=False,
+        enable_control=True,
+        process_backend="fake-subprocess",
+    )
+    with TestClient(create_app(settings)) as client:
+        plain_detail = client.get("/api/v1/models/plain-llm").json()
+        assert plain_detail["ple_cmm_supported"] is False
+
+        qwen4_detail = client.get("/api/v1/models/qwen4-ple").json()
+        assert qwen4_detail["ple_cmm_supported"] is True
+
+        # Default leaves GGML_AXERA_Q4E_PLE_CMM unset
+        p_def = client.post("/api/v1/models/qwen4-ple/preview", json={"profile": "default"}).json()
+        assert "GGML_AXERA_Q4E_PLE_CMM" not in p_def["env"]
+
+        # off -> "0", on -> "1", auto -> "auto"
+        for mode, expected in (("off", "0"), ("on", "1"), ("auto", "auto")):
+            p = client.post(
+                "/api/v1/models/qwen4-ple/preview",
+                json={"profile": "default", "ple_cmm": mode},
+            )
+            assert p.status_code == 200, p.text
+            assert p.json()["env"]["GGML_AXERA_Q4E_PLE_CMM"] == expected
+
+        # Save profile with ple_cmm=off and confirm preview inherits it
+        saved = client.put(
+            "/api/v1/models/qwen4-ple/profiles/default",
+            json={"context": 32768, "ple_cmm": "off"},
+        )
+        assert saved.status_code == 200, saved.text
+        p_saved = client.post("/api/v1/models/qwen4-ple/preview", json={"profile": "default"}).json()
+        assert p_saved["env"]["GGML_AXERA_Q4E_PLE_CMM"] == "0"
+
+        # Unset ple_cmm restores default (unset)
+        cleared = client.put(
+            "/api/v1/models/qwen4-ple/profiles/default",
+            json={"context": 32768, "unset_fields": ["ple_cmm"]},
+        )
+        assert cleared.status_code == 200, cleared.text
+        p_cleared = client.post("/api/v1/models/qwen4-ple/preview", json={"profile": "default"}).json()
+        assert "GGML_AXERA_Q4E_PLE_CMM" not in p_cleared["env"]
+
+        # Direct manifest env whitelist accepts GGML_AXERA_Q4E_PLE_CMM & HEADROOM_MIB
+        manifest_data = qwen4_detail["manifest"]
+        manifest_data["profiles"]["default"]["env"] = {
+            "GGML_AXERA_Q4E_PLE_CMM": "0",
+            "GGML_AXERA_Q4E_PLE_CMM_HEADROOM_MIB": "2048",
+        }
+        from ax_model_manager.manifest import validate_manifest
+        res = validate_manifest(manifest_data, qwen4_pkg)
+        assert res.valid, res.errors
+
+        # Web UI exposes the PLE CMM dropdown
+        html = client.get("/").text
+        assert 'id="ple-cmm"' in html
+        assert "GGML_AXERA_Q4E_PLE_CMM" in html

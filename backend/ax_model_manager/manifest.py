@@ -19,7 +19,7 @@ ARTIFACT_KINDS = {
 PROFILE_KEYS = {
     "context", "batch", "ubatch", "cache_prompt", "cache_ram", "ctxcp", "cache_reuse",
     "jinja", "mtp", "spec_type", "spec_draft_n_max", "spec_draft_sampling",
-    "reasoning", "reasoning_effort", "reasoning_preserve",
+    "reasoning", "reasoning_effort", "reasoning_preserve", "ple_cmm",
     "image_max_tokens", "parallel", "port", "startup_timeout_seconds", "sampling",
     "metrics", "threads", "http_threads", "env", "extra_args",
 }
@@ -27,6 +27,7 @@ PROFILE_KEYS = {
 # Supports both Qwen3.8 (low/medium/xhigh) and Qwen4 (off/low/high/xhigh).
 REASONING_MODES = {"off", "on", "auto"}
 REASONING_EFFORT_LEVELS = {"default", "off", "low", "medium", "high", "xhigh"}
+PLE_CMM_MODES = {"default", "auto", "on", "off"}
 SPEC_TYPES = {"none", "draft-mtp", "draft-dflash"}
 SPEC_DRAFT_SAMPLING_MODES = {"greedy", "probabilistic"}
 PROTECTED_LLAMA_FLAGS = {"-m", "--model", "--host", "--port"}
@@ -37,6 +38,8 @@ SUPPORTED_PROFILE_ENV = {
     "MALLOC_MMAP_THRESHOLD_",
     "MALLOC_TRIM_THRESHOLD_",
     "GGML_AXERA_DFLASH_ADAPTIVE",
+    "GGML_AXERA_Q4E_PLE_CMM",
+    "GGML_AXERA_Q4E_PLE_CMM_HEADROOM_MIB",
 }
 SAMPLING_KEYS = {
     "temperature", "top_k", "top_p", "min_p", "repeat_last_n",
@@ -252,6 +255,15 @@ def _validate_profiles(profiles: Any) -> tuple[dict[str, Any], list[str], list[s
                 )
             else:
                 clean["reasoning_effort"] = profile["reasoning_effort"]
+
+        if "ple_cmm" in profile:
+            if profile["ple_cmm"] not in PLE_CMM_MODES:
+                errors.append(
+                    f"profiles.{name}.ple_cmm must be one of: "
+                    f"{', '.join(sorted(PLE_CMM_MODES))}"
+                )
+            else:
+                clean["ple_cmm"] = profile["ple_cmm"]
 
         if "env" in profile:
             environment = profile["env"]

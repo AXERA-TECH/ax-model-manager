@@ -426,6 +426,14 @@
             <option value="off">显式关闭 (--no-jinja)</option>
           </select>
         </label>
+        <label>PLE 常驻 CMM (GGML_AXERA_Q4E_PLE_CMM)
+          <select id="ple-cmm" aria-label="PLE CMM mode">
+            <option value="default" selected>默认 (不传 / auto)</option>
+            <option value="auto">自动 (auto · 余量足则常驻)</option>
+            <option value="on">强制常驻 CMM (1 · ~20.3 GiB)</option>
+            <option value="off">关闭 / 走 SSD 页缓存 (0)</option>
+          </select>
+        </label>
         <label class="toggle-field">
           <span class="toggle-head"><input id="enable-parallel" type="checkbox"><span>并发槽位 (-np)</span></span>
           <input id="parallel" type="number" min="1" max="16" value="1">

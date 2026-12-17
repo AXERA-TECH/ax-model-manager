@@ -1,5 +1,14 @@
 # Releases
 
+## 0.8.6 — 2026-12-17
+
+Configurable Qwen4 PLE-in-CMM (`GGML_AXERA_Q4E_PLE_CMM`) support across scanner, manifest, API, launch preview, and Web UI.
+
+- **PLE_CMM 能力识别**：`scanner` 新增 `ple_cmm_supported` 检测（识别含 `kernels/qwen4exp.json` 或 `kernels/ple.axmodel` 的模型包）
+- **Profile 与 API 支持**：`manifest`、`/start`、`/preview` 与 Profile 保存新增 `ple_cmm`（`default` / `auto` / `on` / `off`），按需注入 `GGML_AXERA_Q4E_PLE_CMM`（`auto` / `1` / `0`）；同时在 `env` 白名单纳入 `GGML_AXERA_Q4E_PLE_CMM` 与 `GGML_AXERA_Q4E_PLE_CMM_HEADROOM_MIB`
+- **Web UI 启动选项**：启动弹窗新增「PLE 常驻 CMM」下拉选择（默认不传 / `auto` / 强制常驻 `1` / 关闭走 SSD 页缓存 `0`），非 PLE 模型自动置灰提示，且在“预览命令”中完整展示导出的环境变量
+- 新增 PLE_CMM 识别、环境变量注入、Profile 持久化与 UI 回归测试
+
 ## 0.8.5 — 2026-12-17
 
 Native DFlash2 speculative decoding (`--spec-type draft-dflash`) and Qwen4 reasoning effort (`off` / `low` / `high` / `xhigh`) support across scanner, API, profiles, and Web UI.

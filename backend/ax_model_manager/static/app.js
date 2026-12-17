@@ -12,6 +12,7 @@ let launchMode = 'start';
 let launchManifest = null;
 let launchMtpSupported = true;
 let launchDflashSupported = false;
+let launchPleCmmSupported = false;
 let currentDemoUrl = '';
 let currentConfig = {};
 let selectedApiModel = null;
@@ -1632,6 +1633,14 @@ function currentLaunchPayload() {
     unsetFields.push('sampling');
   }
 
+  const pleCmmEl = $('ple-cmm');
+  const pleCmmVal = launchPleCmmSupported && pleCmmEl ? (pleCmmEl.value || 'default') : 'default';
+  if (['auto', 'on', 'off'].includes(pleCmmVal)) {
+    payload.ple_cmm = pleCmmVal;
+  } else {
+    unsetFields.push('ple_cmm');
+  }
+
   if (unsetFields.length) {
     payload.unset_fields = unsetFields;
   }
@@ -1697,6 +1706,16 @@ function applyLaunchProfile(name) {
   $('metrics').checked = Boolean(profile.metrics);
   $('reasoning').value = ['off', 'on', 'auto'].includes(profile.reasoning) ? profile.reasoning : 'off';
   $('reasoning-effort').value = profile.reasoning_effort || 'default';
+  let pleUiValue = 'default';
+  if (['auto', 'on', 'off'].includes(profile.ple_cmm)) {
+    pleUiValue = profile.ple_cmm;
+  } else if (profile.env && profile.env.GGML_AXERA_Q4E_PLE_CMM !== undefined) {
+    const rawPle = String(profile.env.GGML_AXERA_Q4E_PLE_CMM).toLowerCase();
+    if (['0', 'off', 'false'].includes(rawPle)) pleUiValue = 'off';
+    else if (['1', 'on', 'true'].includes(rawPle)) pleUiValue = 'on';
+    else if (rawPle === 'auto') pleUiValue = 'auto';
+  }
+  if ($('ple-cmm')) $('ple-cmm').value = launchPleCmmSupported ? pleUiValue : 'default';
   $('extra-args').value = formatExtraArgsText(profile.extra_args);
 
   const sampling = profile.sampling || {};
@@ -1728,6 +1747,18 @@ async function openLaunchDialog(model, mode = 'start') {
     launchManifest = detail.manifest || {};
     launchMtpSupported = detail.mtp_supported !== false;
     launchDflashSupported = Boolean(detail.dflash_supported);
+    launchPleCmmSupported = Boolean(detail.ple_cmm_supported);
+    const pleCmmInput = $('ple-cmm');
+    if (pleCmmInput) {
+      pleCmmInput.disabled = !launchPleCmmSupported;
+      const pleLabel = pleCmmInput.closest('label');
+      if (pleLabel) {
+        pleLabel.title = launchPleCmmSupported
+          ? '控制 Qwen4 PLE 嵌入表是否常驻 CMM（auto / 1 常驻约 20.3 GiB / 0 走 SSD 页缓存）'
+          : '仅包含 PLE 嵌入表的模型（如 Qwen4）支持该选项';
+        pleLabel.style.opacity = launchPleCmmSupported ? '' : '0.45';
+      }
+    }
     const mtpInput = $('mtp');
     const mtpOpt = mtpInput.querySelector('option[value="on"]');
     const dflashOpt = mtpInput.querySelector('option[value="dflash"]');
