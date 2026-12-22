@@ -1692,16 +1692,25 @@ function applyLaunchProfile(name) {
   }
 
   let specUiValue = 'off';
+  let migratedLegacyMtp = false;
   if (profile.spec_type === 'draft-dflash' && launchDflashSupported) {
     specUiValue = 'dflash';
   } else if (profile.spec_type === 'draft-mtp' && launchMtpSupported) {
     specUiValue = 'on';
-  } else if (!profile.spec_type && Boolean(profile.mtp) && launchMtpSupported) {
-    specUiValue = 'on';
+  } else if (!profile.spec_type && Boolean(profile.mtp)) {
+    if (launchMtpSupported) {
+      specUiValue = 'on';
+    } else if (launchDflashSupported) {
+      specUiValue = 'dflash';
+      migratedLegacyMtp = true;
+    }
   }
   $('mtp').value = specUiValue;
   const defaultDraftN = specUiValue === 'dflash' ? 7 : 3;
-  $('spec-draft-n-max').value = String(profile.spec_draft_n_max ?? defaultDraftN);
+  const rawDraftN = migratedLegacyMtp && (!profile.spec_draft_n_max || profile.spec_draft_n_max <= 3)
+    ? 7
+    : (profile.spec_draft_n_max ?? defaultDraftN);
+  $('spec-draft-n-max').value = String(rawDraftN);
   $('spec-draft-sampling').value = profile.spec_draft_sampling || 'greedy';
   $('metrics').checked = Boolean(profile.metrics);
   $('reasoning').value = ['off', 'on', 'auto'].includes(profile.reasoning) ? profile.reasoning : 'off';
@@ -1764,6 +1773,7 @@ async function openLaunchDialog(model, mode = 'start') {
     const dflashOpt = mtpInput.querySelector('option[value="dflash"]');
     if (mtpOpt) {
       mtpOpt.disabled = !launchMtpSupported;
+      mtpOpt.hidden = launchDflashSupported && !launchMtpSupported;
       mtpOpt.textContent = launchMtpSupported ? 'MTP (draft-mtp)' : 'MTP (draft-mtp · 不支持)';
     }
     if (dflashOpt) {
@@ -1778,7 +1788,7 @@ async function openLaunchDialog(model, mode = 'start') {
         ? (launchDflashSupported && launchMtpSupported
           ? '该模型同时支持 DFlash2 与 MTP 投机解码'
           : launchDflashSupported
-            ? '该模型支持 DFlash2 投机解码'
+            ? '该模型仅使用 DFlash2 投机解码（已停用旧版 MTP）'
             : '该模型仅支持 MTP 投机解码（不含 DFlash2 kernels）')
         : '该模型的 kernels 不包含 MTP 或 DFlash2，无法开启投机解码';
       mtpLabel.style.opacity = anySpecSupported ? '' : '0.45';

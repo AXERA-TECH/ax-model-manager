@@ -67,6 +67,57 @@ def _resolve_spec_type(profile: dict[str, Any]) -> str | None:
     return None
 
 
+def _is_dflash_only(record: dict[str, Any]) -> bool:
+    return bool(record.get("dflash_supported", False)) and not bool(record.get("mtp_supported", False))
+
+
+def _upgrade_legacy_mtp_profile(
+    profile: dict[str, Any],
+    *,
+    override_n_max: bool = False,
+    override_sampling: bool = False,
+) -> dict[str, Any]:
+    """Migrate a stale legacy profile (`mtp: true` without `spec_type`) to DFlash2."""
+
+    migrated = dict(profile)
+    migrated["spec_type"] = "draft-dflash"
+    migrated["mtp"] = False
+    if not override_n_max:
+        current_n_max = migrated.get("spec_draft_n_max")
+        if current_n_max is None or (isinstance(current_n_max, int) and current_n_max <= 3):
+            migrated["spec_draft_n_max"] = 7
+    if not override_sampling:
+        migrated.pop("spec_draft_sampling", None)
+    return migrated
+
+
+def _merge_profile_for_record(
+    base_profile: dict[str, Any],
+    overrides: dict[str, Any],
+    record: dict[str, Any],
+) -> dict[str, Any]:
+    merged = _merge_profile(base_profile, overrides)
+    unset = set(overrides.get("unset_fields") or [])
+    explicit_spec = (
+        overrides.get("spec_type") is not None
+        or overrides.get("mtp") is not None
+        or "spec_type" in unset
+        or "mtp" in unset
+    )
+    if (
+        _is_dflash_only(record)
+        and not explicit_spec
+        and not base_profile.get("spec_type")
+        and base_profile.get("mtp") is True
+    ):
+        merged = _upgrade_legacy_mtp_profile(
+            merged,
+            override_n_max=overrides.get("spec_draft_n_max") is not None,
+            override_sampling=overrides.get("spec_draft_sampling") is not None,
+        )
+    return merged
+
+
 def _merge_profile(
     base_profile: dict[str, Any],
     overrides: dict[str, Any],
@@ -861,6 +912,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for field_name in body.unset_fields or []:
             existing_profile.pop(field_name, None)
         clean = body.model_dump(exclude_none=True, exclude={"unset_fields"})
+        if _is_dflash_only(record):
+            requested_legacy_mtp = (
+                clean.get("spec_type") == "draft-mtp"
+                or ("spec_type" not in clean and clean.get("mtp") is True)
+            )
+            if requested_legacy_mtp:
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "message": "legacy MTP is disabled for DFlash2 models; use DFlash2 (draft-dflash) instead",
+                        "hint": "select DFlash2 (draft-dflash) or disable speculative decoding (none)",
+                    },
+                )
+            if (
+                "spec_type" not in clean
+                and "mtp" not in clean
+                and not existing_profile.get("spec_type")
+                and existing_profile.get("mtp") is True
+            ):
+                existing_profile = _upgrade_legacy_mtp_profile(
+                    existing_profile,
+                    override_n_max="spec_draft_n_max" in clean,
+                    override_sampling="spec_draft_sampling" in clean,
+                )
         if "spec_type" in clean:
             clean["mtp"] = clean["spec_type"] == "draft-mtp"
         elif "mtp" in clean:
@@ -1331,9 +1406,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if binary is None or model is None:
             raise RuntimeError("binary or model artifact is missing")
 
-        profile = _merge_profile(
+        profile = _merge_profile_for_record(
             record["manifest"].get("profiles", {}).get(profile_name, {}),
             overrides,
+            record,
         )
         sampling = profile.get("sampling", {})
         capabilities = set(record.get("capabilities", []))
@@ -1651,13 +1727,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         default_port = launch.get("default_port")
         health_path = str(launch.get("health_path") or "/health")
         profile_config = profiles[body.profile]
-        merged_profile = _merge_profile(
+        merged_profile = _merge_profile_for_record(
             profile_config,
             body.model_dump(exclude={"profile", "port", "force", "debug_busy"}),
+            record,
         )
         effective_spec = _resolve_spec_type(merged_profile)
         effective_mtp = effective_spec == "draft-mtp"
         if effective_spec == "draft-mtp" and not record.get("mtp_supported", False):
+            if record.get("dflash_supported", False):
+                raise HTTPException(
+                    status_code=400,
+                    detail={
+                        "message": "legacy MTP is disabled for DFlash2 models; use DFlash2 (draft-dflash) instead",
+                        "hint": "select DFlash2 (draft-dflash) or disable speculative decoding (none)",
+                    },
+                )
             raise HTTPException(
                 status_code=400,
                 detail={

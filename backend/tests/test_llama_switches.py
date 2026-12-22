@@ -401,3 +401,89 @@ def test_ple_cmm_detection_preview_env_and_profile_persistence(model_root: Path,
         html = client.get("/").text
         assert 'id="ple-cmm"' in html
         assert "GGML_AXERA_Q4E_PLE_CMM" in html
+
+
+def test_dflash2_model_disables_legacy_mtp_and_migrates_stale_profile(model_root: Path, tmp_path: Path) -> None:
+    # Qwen4-like package carrying both DFlash2 kernels AND legacy mtp_* manifest entries,
+    # plus a stale profile override with `mtp: true` and `spec_draft_n_max: 3` (no `spec_type`).
+    qwen4_pkg = _make_llm_package(model_root, name="qwen4-dflash-only")
+    (qwen4_pkg / "kernels" / "qwen4exp.json").write_text("{}", encoding="utf-8")
+    (qwen4_pkg / "kernels" / "manifest.json").write_text(
+        json.dumps({"kernels": {"decode.group": {}, "mtp.t1": {}}}),
+        encoding="utf-8",
+    )
+    _add_dflash2_kernels(qwen4_pkg)
+    manifest_data = json.loads((qwen4_pkg / "model.json").read_text(encoding="utf-8"))
+    manifest_data["profiles"]["default"]["spec_draft_n_max"] = 3
+    manifest_data["profiles"]["default"]["spec_draft_sampling"] = "greedy"
+    (qwen4_pkg / "model.json").write_text(json.dumps(manifest_data), encoding="utf-8")
+
+    # Sibling non-DFlash2 MTP model must remain unaffected.
+    mtp_only_pkg = _make_llm_package(model_root, name="qwen38-mtp-only")
+    (mtp_only_pkg / "kernels" / "manifest.json").write_text(
+        json.dumps({"kernels": {"decode.group": {}, "mtp.t1": {}}}),
+        encoding="utf-8",
+    )
+
+    # 1) Verify scanner flags and auto-migrated llama-server preview argv (systemd backend)
+    with _make_client(model_root, tmp_path / "preview") as preview_client:
+        q4 = preview_client.get("/api/v1/models/qwen4-dflash-only").json()
+        assert q4["dflash_supported"] is True
+        assert q4["mtp_supported"] is False
+        assert q4["ple_cmm_supported"] is True
+
+        mtp_only = preview_client.get("/api/v1/models/qwen38-mtp-only").json()
+        assert mtp_only["dflash_supported"] is False
+        assert mtp_only["mtp_supported"] is True
+
+        # Stale legacy `mtp: true` profile auto-migrates to draft-dflash (n_max=7) in preview
+        prev = preview_client.post("/api/v1/models/qwen4-dflash-only/preview", json={})
+        assert prev.status_code == 200, prev.text
+        argv = prev.json()["argv"]
+        assert argv[argv.index("--spec-type") + 1] == "draft-dflash"
+        assert argv[argv.index("--spec-draft-n-max") + 1] == "7"
+        assert "--spec-draft-sampling" not in argv
+
+    # 2) Verify start, explicit legacy MTP rejection, profile healing, and non-DFlash2 MTP model
+    settings = Settings(
+        model_root=model_root,
+        data_dir=tmp_path / "data",
+        read_only=False,
+        enable_control=True,
+        process_backend="fake-subprocess",
+    )
+    with TestClient(create_app(settings)) as client:
+        started = client.post("/api/v1/models/qwen4-dflash-only/start", json={})
+        assert started.status_code == 200, started.text
+        assert started.json()["job"]["spec_type"] == "draft-dflash"
+        assert started.json()["job"]["mtp"] is False
+        client.post("/api/v1/models/qwen4-dflash-only/stop", json={"timeout_seconds": 5})
+
+        # Explicit draft-mtp or mtp=True on start or profile save is rejected with 400
+        for payload in ({"spec_type": "draft-mtp"}, {"mtp": True}):
+            bad_start = client.post("/api/v1/models/qwen4-dflash-only/start", json=payload)
+            assert bad_start.status_code == 400
+            assert "DFlash2" in bad_start.json()["detail"]["message"]
+
+            bad_put = client.put("/api/v1/models/qwen4-dflash-only/profiles/default", json=payload)
+            assert bad_put.status_code == 400
+            assert "DFlash2" in bad_put.json()["detail"]["message"]
+
+        # Saving unrelated fields heals the legacy profile on disk to draft-dflash
+        healed = client.put(
+            "/api/v1/models/qwen4-dflash-only/profiles/default",
+            json={"context": 65536},
+        )
+        assert healed.status_code == 200, healed.text
+        healed_prof = client.get("/api/v1/models/qwen4-dflash-only").json()["manifest"]["profiles"]["default"]
+        assert healed_prof["spec_type"] == "draft-dflash"
+        assert healed_prof["mtp"] is False
+        assert healed_prof["spec_draft_n_max"] == 7
+        assert "spec_draft_sampling" not in healed_prof
+
+        # Non-DFlash2 MTP model still starts cleanly with draft-mtp
+        ok_mtp = client.post("/api/v1/models/qwen38-mtp-only/start", json={"spec_type": "draft-mtp"})
+        assert ok_mtp.status_code == 200, ok_mtp.text
+        assert ok_mtp.json()["job"]["spec_type"] == "draft-mtp"
+        assert ok_mtp.json()["job"]["mtp"] is True
+        client.post("/api/v1/models/qwen38-mtp-only/stop", json={"timeout_seconds": 5})

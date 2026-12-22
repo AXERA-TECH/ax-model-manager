@@ -1,5 +1,14 @@
 # Releases
 
+## 0.8.7 — 2026-12-22
+
+DFlash2-only speculative decoding policy for DFlash2-capable models (such as Qwen4) and automatic migration of stale legacy MTP user overrides.
+
+- **DFlash2 模型停用旧版 MTP**：`scanner` 检测到模型包具备完整 DFlash2 内核（`dflash_supported=true`）时，自动将 `mtp_supported` 置为 `false`（即便包内仍保留旧版 `mtp_*` kernel），仅保留 `DFlash2 (draft-dflash)` 与 `关闭 (none)`；无 DFlash2 的模型（如 Qwen3.8-27B）保持原有 MTP 行为不变
+- **旧版 Profile 覆盖自动迁移与显式拦截**：对板上已有旧版用户覆盖（`"mtp": true` 且无 `spec_type`），在命令预览、启动与保存其他字段时自动迁移至 `draft-dflash`（`spec_draft_n_max=7`）避免直接报错；显式下发 `spec_type="draft-mtp"` 或 `mtp=true` 时返回 400 并提示改用 DFlash2
+- **Web UI 下拉精简**：支持 DFlash2 的模型在启动弹窗的「投机解码」下拉框中隐藏旧版 MTP 选项，仅展示 `关闭 (none)` 与 `DFlash2 (draft-dflash)`
+- 新增 DFlash2-only 策略、旧版覆盖自动迁移与回归测试
+
 ## 0.8.6 — 2026-12-17
 
 Configurable Qwen4 PLE-in-CMM (`GGML_AXERA_Q4E_PLE_CMM`) support across scanner, manifest, API, launch preview, and Web UI.

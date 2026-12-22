@@ -214,6 +214,11 @@ def inspect_model_directory(
     raw_caps = normalized.get("capabilities")
     capabilities = raw_caps if isinstance(raw_caps, list) else ["text"]
 
+    dflash_supported = _dflash_supported(model_dir)
+    # Packages that ship DFlash2 (e.g. Qwen4) supersede legacy MTP in ax-model-manager:
+    # expose only DFlash2 (and off) so legacy MTP cannot be selected accidentally.
+    mtp_supported = False if dflash_supported else _mtp_supported(model_dir)
+
     return {
         "id": model_id,
         "name": normalized.get("name") or raw_relative_dir,
@@ -235,8 +240,8 @@ def inspect_model_directory(
         "defaults": defaults,
         "estimated_cmm_mb": normalized.get("estimated_cmm_mb"),
         "profiles": profile_names,
-        "mtp_supported": _mtp_supported(model_dir),
-        "dflash_supported": _dflash_supported(model_dir),
+        "mtp_supported": mtp_supported,
+        "dflash_supported": dflash_supported,
         "ple_cmm_supported": _ple_cmm_supported(model_dir),
         "size_bytes": size_bytes,
         "file_count": file_count,
