@@ -1,5 +1,14 @@
 # Releases
 
+## 0.8.8 — 2027-01-01
+
+NP=16 multi-user concurrency capability detection, first-class `-kvu` (`kv_unified`) support, auto-generated `multi-4/8/16` profiles, multiplexed concurrent streaming relay API, and Web UI concurrency controls.
+
+- **每模型并发档位自动识别**：`scanner` 新增 `_supported_parallels`（扫描 `kernels/` 文件名、`kernels/manifest.json`、`kernels/dflash2-banks.json` 及 manifest 显式 `parallel` / `max_parallel` 声明），在 `/api/v1/models` 与 `/api/v1/models/{id}` 暴露 `supported_parallels` 与 `max_parallel`；非 `llama-server` / 专用模型（`axdiffusion-server`、`llama-tts`、ASR、VoxCPM2）固定为 `[1]`；启动/重启/切换超过 `max_parallel` 时返回 HTTP 400 及清晰档位提示
+- **一等 `kv_unified` (`-kvu`) 与自动多用户 Profile**：`manifest`、`StartRequest`、`ProfileInput` 新增 `kv_unified` 布尔字段并自动去重追加 `-kvu`；`infer_manifest` 对具备 4/8/16 并发算子的通用 LLM 自动生成 `multi-4` / `multi-8` / `multi-16` Profile；运行时 `job.public()` 暴露活跃 `parallel` 并发槽位数
+- **多路并发流式聚合中继 (`POST /api/v1/concurrent-stream`)**：单条 SSE 连接内并发扇出 1–32 路请求突破浏览器 HTTP/1.1 6 连接限制，内置严格 SSRF 白名单（仅允许本机/本板 IP 且路径为 `/chat/completions` 或 `/completions`）、CORS 预检支持、`httpx.AsyncClient` + 零依赖 stdlib `http.client`（含 `TCP_NODELAY` 与零等待队列突发合并写优化）双通道以及客户端断连立即取消上游任务
+- **Web UI 多用户并发升级**：模型卡片展示并发能力与运行中 `NP=N` 标识；启动弹窗升级 `[1] [4] [8] [16]` 快捷并发档位（自动联动 `-kvu`、`ctxcp`、`cache_ram` 与 Qwen4 48G CMM `ple_cmm=off` 提示）及「统一 KV 缓存 (`-kvu`)」复选框；运行中卡片与 API/验证页新增「多用户并发测速」一键跳转 LiteWebUI 并发测速模式
+
 ## 0.8.7 — 2026-12-22
 
 DFlash2-only speculative decoding policy for DFlash2-capable models (such as Qwen4) and automatic migration of stale legacy MTP user overrides.

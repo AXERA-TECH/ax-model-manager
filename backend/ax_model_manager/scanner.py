@@ -8,6 +8,7 @@ from typing import Any
 from .manifest import (
     ManifestResult,
     check_artifact,
+    detect_kernel_parallels,
     infer_manifest,
     parse_manifest_file,
     validate_manifest,
@@ -150,6 +151,57 @@ def _ple_cmm_supported(model_dir: Path) -> bool:
     return (kernels_dir / "qwen4exp.json").is_file() or (kernels_dir / "ple.axmodel").is_file()
 
 
+def _supported_parallels(model_dir: Path, manifest: dict[str, Any]) -> list[int]:
+    """Return sorted multi-user concurrency tiers supported by this model package.
+
+    Non-llama-server engines and single-stream specialized models (axdiffusion,
+    llama-tts, ASR, VoxCPM2) always report ``[1]``. For general LLM packages,
+    detect compiled batch4/8/16 kernels from ``kernels/`` and union any
+    explicit ``parallel`` / ``max_parallel`` declarations in ``manifest``.
+    """
+
+    engine = manifest.get("engine")
+    if engine not in {None, "", "llama-server"}:
+        return [1]
+    if manifest.get("runtime_type") == "task":
+        return [1]
+
+    raw_caps = manifest.get("capabilities")
+    capabilities = {str(c).lower() for c in raw_caps} if isinstance(raw_caps, list) else set()
+    artifacts = manifest.get("artifacts") if isinstance(manifest.get("artifacts"), dict) else {}
+    ident = f"{manifest.get('id') or ''} {model_dir.name}".lower()
+    if (
+        "image_gen" in capabilities
+        or "tts" in capabilities
+        or ("audio" in capabilities and "text" not in capabilities)
+        or artifacts.get("acoustic")
+        or "voxcpm2" in ident
+        or "asr" in ident
+    ):
+        return [1]
+
+    parallels: set[int] = set(detect_kernel_parallels(model_dir))
+    parallels.add(1)
+
+    raw_profiles = manifest.get("profiles")
+    if isinstance(raw_profiles, dict):
+        for profile in raw_profiles.values():
+            if not isinstance(profile, dict):
+                continue
+            value = profile.get("parallel")
+            if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 16:
+                parallels.add(value)
+
+    explicit_max = manifest.get("max_parallel")
+    if isinstance(explicit_max, int) and not isinstance(explicit_max, bool) and 1 <= explicit_max <= 16:
+        parallels.add(explicit_max)
+        for tier in (1, 4, 8, 16):
+            if tier <= explicit_max:
+                parallels.add(tier)
+
+    return sorted(parallels)
+
+
 def inspect_model_directory(
     model_root: Path,
     directory: Path,
@@ -218,6 +270,7 @@ def inspect_model_directory(
     # Packages that ship DFlash2 (e.g. Qwen4) supersede legacy MTP in ax-model-manager:
     # expose only DFlash2 (and off) so legacy MTP cannot be selected accidentally.
     mtp_supported = False if dflash_supported else _mtp_supported(model_dir)
+    supported_parallels = _supported_parallels(model_dir, normalized)
 
     return {
         "id": model_id,
@@ -243,6 +296,8 @@ def inspect_model_directory(
         "mtp_supported": mtp_supported,
         "dflash_supported": dflash_supported,
         "ple_cmm_supported": _ple_cmm_supported(model_dir),
+        "supported_parallels": supported_parallels,
+        "max_parallel": max(supported_parallels),
         "size_bytes": size_bytes,
         "file_count": file_count,
         "artifacts": artifact_reports,
@@ -290,6 +345,8 @@ def scan_models(
                     "defaults": {},
                     "estimated_cmm_mb": None,
                     "profiles": [],
+                    "supported_parallels": [1],
+                    "max_parallel": 1,
                     "size_bytes": 0,
                     "file_count": 0,
                     "artifacts": [],
@@ -340,6 +397,8 @@ def scan_models(
                 "defaults": {},
                 "estimated_cmm_mb": None,
                 "profiles": [],
+                "supported_parallels": [1],
+                "max_parallel": 1,
                 "size_bytes": 0,
                 "file_count": 0,
                 "artifacts": [],

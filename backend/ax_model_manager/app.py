@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
+import http.client
 import json
 import os
 import re
 import socket
+import ssl
 import threading
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import replace
 from pathlib import Path
@@ -14,8 +19,13 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
+
+try:
+    import httpx as _httpx
+except ImportError:  # pragma: no cover - optional dependency on minimal board installs
+    _httpx = None
 
 from . import __version__
 from .config import Settings, load_settings
@@ -52,8 +62,8 @@ class SamplingInput(BaseModel):
 
 UNSET_ALLOWED_FIELDS = {
     "batch", "ubatch", "cache_prompt", "cache_ram", "ctxcp", "cache_reuse",
-    "jinja", "mtp", "spec_type", "reasoning_preserve", "ple_cmm", "image_max_tokens",
-    "spec_draft_n_max", "spec_draft_sampling",
+    "kv_unified", "jinja", "mtp", "spec_type", "reasoning_preserve", "ple_cmm",
+    "image_max_tokens", "spec_draft_n_max", "spec_draft_sampling",
     "parallel", "threads", "http_threads", "sampling", "extra_args",
 }
 
@@ -187,6 +197,7 @@ class StartRequest(BaseModel):
     cache_ram: int | None = Field(default=None, ge=-1, le=1_000_000)
     ctxcp: int | None = Field(default=None, ge=0, le=128)
     cache_reuse: int | None = Field(default=None, ge=0, le=1_000_000)
+    kv_unified: bool | None = None
     jinja: bool | None = None
     mtp: bool | None = None
     spec_type: str | None = Field(default=None, pattern="^(none|draft-mtp|draft-dflash)$")
@@ -251,6 +262,7 @@ class ProfileInput(BaseModel):
     cache_ram: int | None = Field(default=None, ge=-1, le=1_000_000)
     ctxcp: int | None = Field(default=None, ge=0, le=128)
     cache_reuse: int | None = Field(default=None, ge=0, le=1_000_000)
+    kv_unified: bool | None = None
     jinja: bool | None = None
     mtp: bool | None = None
     spec_type: str | None = Field(default=None, pattern="^(none|draft-mtp|draft-dflash)$")
@@ -320,6 +332,328 @@ def resolve_model_root(
 
 class ProfileDuplicateRequest(BaseModel):
     target: str = Field(min_length=1, max_length=128)
+
+
+class ConcurrentStreamSlotRequest(BaseModel):
+    slot: int | None = Field(default=None, ge=0, le=1023)
+    body: dict[str, Any]
+
+
+class ConcurrentStreamRequest(BaseModel):
+    target_url: str = Field(min_length=1, max_length=2048)
+    api_key: str = Field(default="", max_length=4096)
+    requests: list[ConcurrentStreamSlotRequest] = Field(min_length=1, max_length=32)
+
+
+CONCURRENT_STREAM_CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+}
+
+
+def _validate_concurrent_target_url(target_url: str, request: Request) -> str:
+    """Strict SSRF whitelist guard for /api/v1/concurrent-stream."""
+
+    raw = str(target_url or "").strip()
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="forbidden target_url",
+            headers=CONCURRENT_STREAM_CORS_HEADERS,
+        ) from exc
+
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in {"http", "https"}:
+        raise HTTPException(
+            status_code=403,
+            detail="target_url scheme must be http or https",
+            headers=CONCURRENT_STREAM_CORS_HEADERS,
+        )
+    if parsed.username is not None or parsed.password is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="target_url cannot contain credentials",
+            headers=CONCURRENT_STREAM_CORS_HEADERS,
+        )
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail="invalid target_url port",
+            headers=CONCURRENT_STREAM_CORS_HEADERS,
+        ) from exc
+
+    hostname = (parsed.hostname or "").strip().lower()
+    allowed_hosts = {"127.0.0.1", "localhost", "::1"}
+    request_host = (request.url.hostname or "").strip().lower()
+    if request_host:
+        allowed_hosts.add(request_host)
+    if not hostname or hostname not in allowed_hosts:
+        raise HTTPException(
+            status_code=403,
+            detail=f"target_url host not allowed: {hostname or '<empty>'}",
+            headers=CONCURRENT_STREAM_CORS_HEADERS,
+        )
+
+    path = parsed.path or ""
+    if (
+        "\\" in path
+        or any(ch in path for ch in ("\x00", "\r", "\n"))
+        or any(seg == ".." for seg in path.split("/"))
+        or not (path.endswith("/chat/completions") or path.endswith("/completions"))
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="target_url path must end with /chat/completions or /completions",
+            headers=CONCURRENT_STREAM_CORS_HEADERS,
+        )
+    return raw
+
+
+def _concurrent_upstream_headers(api_key: str) -> dict[str, str]:
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream, application/json",
+    }
+    key = str(api_key or "").strip()
+    if key:
+        headers["Authorization"] = key if key.lower().startswith("bearer ") else f"Bearer {key}"
+    return headers
+
+
+def _parse_sse_data_line(line: str) -> tuple[str, Any]:
+    """Classify one SSE line: ('skip', None), ('done', None), or ('chunk', obj)."""
+
+    stripped = line.rstrip("\r\n")
+    if not stripped or stripped.startswith(":"):
+        return "skip", None
+    if not stripped.startswith("data:"):
+        return "skip", None
+    raw = stripped[5:].strip()
+    if not raw:
+        return "skip", None
+    if raw == "[DONE]":
+        return "done", None
+    try:
+        return "chunk", json.loads(raw)
+    except json.JSONDecodeError:
+        return "skip", None
+
+
+async def _stream_slot_httpx(
+    client: Any,
+    target_url: str,
+    headers: dict[str, str],
+    slot_id: int,
+    slot_body: dict[str, Any],
+    queue: asyncio.Queue[dict[str, Any] | None],
+) -> None:
+    slot_t0 = time.monotonic()
+    await queue.put({"slot": slot_id, "type": "start", "ts_ms": int(time.time() * 1000)})
+    body_bytes = json.dumps(slot_body, ensure_ascii=False).encode("utf-8")
+    try:
+        async with client.stream("POST", target_url, headers=headers, content=body_bytes) as response:
+            status = int(response.status_code)
+            if status >= 400:
+                raw_err = await response.aread()
+                message = raw_err.decode("utf-8", errors="replace").strip()[:1000] or f"HTTP {status}"
+                await queue.put({
+                    "slot": slot_id,
+                    "type": "error",
+                    "status": status,
+                    "message": message,
+                })
+                return
+
+            content_type = (response.headers.get("content-type") or "").lower()
+            if "application/json" in content_type:
+                raw_body = await response.aread()
+                try:
+                    parsed = json.loads(raw_body.decode("utf-8", errors="replace"))
+                except json.JSONDecodeError as exc:
+                    await queue.put({
+                        "slot": slot_id,
+                        "type": "error",
+                        "status": 502,
+                        "message": f"invalid JSON response: {exc}",
+                    })
+                    return
+                await queue.put({"slot": slot_id, "type": "chunk", "data": parsed})
+                elapsed_ms = int((time.monotonic() - slot_t0) * 1000)
+                await queue.put({"slot": slot_id, "type": "done", "elapsed_ms": elapsed_ms})
+                return
+
+            async for line in response.aiter_lines():
+                kind, payload = _parse_sse_data_line(line)
+                if kind == "done":
+                    break
+                if kind == "chunk":
+                    await queue.put({"slot": slot_id, "type": "chunk", "data": payload})
+
+            elapsed_ms = int((time.monotonic() - slot_t0) * 1000)
+            await queue.put({"slot": slot_id, "type": "done", "elapsed_ms": elapsed_ms})
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        await queue.put({
+            "slot": slot_id,
+            "type": "error",
+            "status": 502,
+            "message": str(exc) or exc.__class__.__name__,
+        })
+
+
+def _stream_slot_stdlib_sync(
+    loop: asyncio.AbstractEventLoop,
+    target_url: str,
+    headers: dict[str, str],
+    slot_id: int,
+    slot_body: dict[str, Any],
+    queue: asyncio.Queue[dict[str, Any] | None],
+    cancel_event: threading.Event,
+    active_conns: set[Any],
+    conns_lock: threading.Lock,
+) -> None:
+    def emit(event: dict[str, Any]) -> None:
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(queue.put_nowait, event)
+
+    slot_t0 = time.monotonic()
+    emit({"slot": slot_id, "type": "start", "ts_ms": int(time.time() * 1000)})
+    parsed = urllib.parse.urlsplit(target_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    path = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+    body_bytes = json.dumps(slot_body, ensure_ascii=False).encode("utf-8")
+
+    conn: http.client.HTTPConnection | None = None
+    try:
+        if parsed.scheme.lower() == "https":
+            conn = http.client.HTTPSConnection(
+                host,
+                port,
+                timeout=10.0,
+                context=ssl.create_default_context(),
+            )
+        else:
+            conn = http.client.HTTPConnection(host, port, timeout=10.0)
+        with conns_lock:
+            if cancel_event.is_set():
+                conn.close()
+                return
+            active_conns.add(conn)
+
+        conn.request("POST", path, body=body_bytes, headers=headers)
+        response = conn.getresponse()
+        if conn.sock is not None:
+            conn.sock.settimeout(None)
+            try:
+                conn.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+        status = int(response.status)
+        if status >= 400:
+            raw_err = response.read(4096)
+            message = raw_err.decode("utf-8", errors="replace").strip()[:1000] or f"HTTP {status}"
+            emit({
+                "slot": slot_id,
+                "type": "error",
+                "status": status,
+                "message": message,
+            })
+            return
+
+        content_type = (response.getheader("Content-Type") or "").lower()
+        if "application/json" in content_type:
+            raw_body = response.read()
+            if cancel_event.is_set():
+                return
+            try:
+                parsed_json = json.loads(raw_body.decode("utf-8", errors="replace"))
+            except json.JSONDecodeError as exc:
+                emit({
+                    "slot": slot_id,
+                    "type": "error",
+                    "status": 502,
+                    "message": f"invalid JSON response: {exc}",
+                })
+                return
+            emit({"slot": slot_id, "type": "chunk", "data": parsed_json})
+            elapsed_ms = int((time.monotonic() - slot_t0) * 1000)
+            emit({"slot": slot_id, "type": "done", "elapsed_ms": elapsed_ms})
+            return
+
+        buf = bytearray()
+        done_marker = False
+        while not cancel_event.is_set():
+            chunk = response.read1(4096)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            while b"\n" in buf:
+                nl = buf.index(b"\n")
+                raw_line = bytes(buf[:nl]).decode("utf-8", errors="replace")
+                del buf[: nl + 1]
+                kind, payload = _parse_sse_data_line(raw_line)
+                if kind == "done":
+                    done_marker = True
+                    break
+                if kind == "chunk":
+                    emit({"slot": slot_id, "type": "chunk", "data": payload})
+            if done_marker:
+                break
+
+        if not cancel_event.is_set() and not done_marker and buf:
+            kind, payload = _parse_sse_data_line(bytes(buf).decode("utf-8", errors="replace"))
+            if kind == "chunk":
+                emit({"slot": slot_id, "type": "chunk", "data": payload})
+
+        if not cancel_event.is_set():
+            elapsed_ms = int((time.monotonic() - slot_t0) * 1000)
+            emit({"slot": slot_id, "type": "done", "elapsed_ms": elapsed_ms})
+    except Exception as exc:
+        if not cancel_event.is_set():
+            emit({
+                "slot": slot_id,
+                "type": "error",
+                "status": 502,
+                "message": str(exc) or exc.__class__.__name__,
+            })
+    finally:
+        if conn is not None:
+            with conns_lock:
+                active_conns.discard(conn)
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _validate_parallel_for_record(record: dict[str, Any], profile: dict[str, Any]) -> int:
+    """Reject requested parallel > max_parallel with an actionable HTTP 400."""
+
+    requested_parallel = int(profile.get("parallel") or 1)
+    max_parallel = int(record.get("max_parallel") or 1)
+    supported = record.get("supported_parallels") or [1]
+    if requested_parallel > 1 and requested_parallel > max_parallel:
+        supported_text = ", ".join(str(item) for item in supported)
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": (
+                    f"requested parallel={requested_parallel} exceeds model "
+                    f"max_parallel={max_parallel}"
+                ),
+                "hint": f"supported concurrency levels for this model: [{supported_text}]",
+                "max_parallel": max_parallel,
+                "supported_parallels": supported,
+            },
+        )
+    return requested_parallel
 
 
 RESOURCE_MAX_PATHS = {
@@ -1428,6 +1762,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             argv.extend(["-ub", str(profile["ubatch"])])
         if "context" in profile:
             argv.extend(["-c", str(profile["context"])])
+        raw_extra_args = [str(item) for item in (profile.get("extra_args") or [])]
+        if profile.get("kv_unified") is True and not any(
+            item in {"-kvu", "--kv-unified"} for item in raw_extra_args
+        ):
+            argv.append("-kvu")
         if profile.get("cache_prompt") is True:
             argv.append("--cache-prompt")
         elif profile.get("cache_prompt") is False:
@@ -1732,6 +2071,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             body.model_dump(exclude={"profile", "port", "force", "debug_busy"}),
             record,
         )
+        effective_parallel = _validate_parallel_for_record(record, merged_profile)
         effective_spec = _resolve_spec_type(merged_profile)
         effective_mtp = effective_spec == "draft-mtp"
         if effective_spec == "draft-mtp" and not record.get("mtp_supported", False):
@@ -1794,6 +2134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 job,
                 port=port,
                 profile=body.profile,
+                parallel=effective_parallel,
                 mtp=effective_mtp,
                 spec_type=effective_spec,
                 health_path=health_path,
@@ -1987,6 +2328,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ]
         except Exception:
             pass
+        parallel_match = re.search(r"(?:-np|--parallel)[= ]([0-9]+)", command)
+        adopted_parallel = int(parallel_match.group(1)) if parallel_match else 1
         job = request.app.state.jobs.create("start", str(record["id"]), "running")
         request.app.state.jobs.update(
             job,
@@ -1996,6 +2339,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             runtime_endpoint=f"http://127.0.0.1:{port}",
             runtime_models=advertised_models,
             log_path=orphan.get("log_path"),
+            parallel=adopted_parallel,
         )
         request.app.state.jobs.event(job, "orphan_runtime_adopted", runtime_id=runtime_id)
         audit(request, "runtime_adopted", model=record["id"], job=job.id, runtime_id=runtime_id, port=port)
@@ -2159,6 +2503,161 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         return JSONResponse(payload, headers={"Access-Control-Allow-Origin": "*"})
 
+    @app.options("/api/v1/concurrent-stream", include_in_schema=False)
+    async def concurrent_stream_options() -> Response:
+        return Response(status_code=204, headers=CONCURRENT_STREAM_CORS_HEADERS)
+
+    @app.post("/api/v1/concurrent-stream", include_in_schema=False)
+    async def concurrent_stream(
+        body: ConcurrentStreamRequest,
+        request: Request,
+    ) -> StreamingResponse:
+        """Multiplex 1..32 concurrent upstream LLM requests over a single SSE stream."""
+
+        target_url = _validate_concurrent_target_url(body.target_url, request)
+        headers = _concurrent_upstream_headers(body.api_key)
+        slots = [
+            (item.slot if item.slot is not None else idx, dict(item.body))
+            for idx, item in enumerate(body.requests)
+        ]
+
+        async def event_stream():
+            overall_t0 = time.monotonic()
+            queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+            cancel_event = threading.Event()
+            active_conns: set[Any] = set()
+            conns_lock = threading.Lock()
+            tasks: list[asyncio.Task[Any]] = []
+            client: Any = None
+            executor: concurrent.futures.ThreadPoolExecutor | None = None
+            remaining = len(slots)
+
+            use_httpx = _httpx is not None
+            if use_httpx:
+                client = _httpx.AsyncClient(
+                    limits=_httpx.Limits(max_connections=64, max_keepalive_connections=32),
+                    timeout=_httpx.Timeout(connect=10.0, read=None, write=30.0, pool=30.0),
+                    follow_redirects=False,
+                    trust_env=False,
+                )
+            else:
+                executor = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=max(1, len(slots)),
+                    thread_name_prefix="axmm-relay",
+                )
+
+            async def _run_slot(slot_id: int, slot_body: dict[str, Any]) -> None:
+                try:
+                    if client is not None:
+                        await _stream_slot_httpx(
+                            client,
+                            target_url,
+                            headers,
+                            slot_id,
+                            slot_body,
+                            queue,
+                        )
+                    else:
+                        loop = asyncio.get_running_loop()
+                        await loop.run_in_executor(
+                            executor,
+                            _stream_slot_stdlib_sync,
+                            loop,
+                            target_url,
+                            headers,
+                            slot_id,
+                            slot_body,
+                            queue,
+                            cancel_event,
+                            active_conns,
+                            conns_lock,
+                        )
+                finally:
+                    await queue.put(None)
+
+            try:
+                for slot_id, slot_body in slots:
+                    tasks.append(asyncio.create_task(_run_slot(slot_id, slot_body)))
+
+                last_disconnect_check = time.monotonic()
+                while remaining > 0:
+                    try:
+                        item = await asyncio.wait_for(queue.get(), timeout=0.25)
+                    except asyncio.TimeoutError:
+                        last_disconnect_check = time.monotonic()
+                        if await request.is_disconnected():
+                            break
+                        continue
+
+                    # Zero-wait burst coalescing: drain any already-queued events from
+                    # the same DFlash2/batch step into a single SSE write to slash
+                    # per-token ASGI/TCP framing overhead without adding any delay.
+                    out_parts: list[str] = []
+                    if item is None:
+                        remaining -= 1
+                    else:
+                        out_parts.append(f"data: {json.dumps(item, ensure_ascii=False)}\n\n")
+
+                    while remaining > 0 and len(out_parts) < 64:
+                        try:
+                            nxt = queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                        if nxt is None:
+                            remaining -= 1
+                        else:
+                            out_parts.append(f"data: {json.dumps(nxt, ensure_ascii=False)}\n\n")
+
+                    now_m = time.monotonic()
+                    if now_m - last_disconnect_check >= 0.2:
+                        last_disconnect_check = now_m
+                        if await request.is_disconnected():
+                            break
+
+                    if out_parts:
+                        yield "".join(out_parts)
+
+                if remaining == 0 and not await request.is_disconnected():
+                    total_ms = int((time.monotonic() - overall_t0) * 1000)
+                    yield (
+                        f"data: {json.dumps({'type': 'all_done', 'elapsed_ms': total_ms}, ensure_ascii=False)}\n\n"
+                    )
+                    yield "data: [DONE]\n\n"
+            finally:
+                cancel_event.set()
+                with conns_lock:
+                    conns_snapshot = list(active_conns)
+                for conn in conns_snapshot:
+                    try:
+                        sock = getattr(conn, "sock", None)
+                        if sock is not None:
+                            try:
+                                sock.shutdown(socket.SHUT_RDWR)
+                            except OSError:
+                                pass
+                        conn.close()
+                    except Exception:
+                        pass
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                if tasks:
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                if executor is not None:
+                    executor.shutdown(wait=False)
+                if client is not None:
+                    await client.aclose()
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                **CONCURRENT_STREAM_CORS_HEADERS,
+            },
+        )
+
     @app.post("/api/v1/resources/max/reset")
     async def reset_resource_maxima(request: Request) -> dict[str, Any]:
         state = request.app.state.resource_state
@@ -2239,6 +2738,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         if body.profile not in profiles:
             raise HTTPException(status_code=400, detail=f"profile not found: {body.profile}")
+        merged_restart = _merge_profile_for_record(
+            profiles[body.profile],
+            body.model_dump(exclude={"profile", "port", "force", "debug_busy", "stop_timeout_seconds"}),
+            record,
+        )
+        _validate_parallel_for_record(record, merged_restart)
 
         with request.app.state.lifecycle_lock:
             runtime = request.app.state.jobs.active_for_model(model_id)
@@ -2290,6 +2795,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             state="running",
                             port=current.port,
                             runtime_id=current.runtime_id,
+                            parallel=current.parallel,
                         )
                         audit(
                             request,
@@ -2336,6 +2842,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         if body.profile not in profiles:
             raise HTTPException(status_code=400, detail=f"profile not found: {body.profile}")
+        merged_switch = _merge_profile_for_record(
+            profiles[body.profile],
+            body.model_dump(exclude={"profile", "port", "force", "debug_busy", "stop_timeout_seconds"}),
+            target,
+        )
+        _validate_parallel_for_record(target, merged_switch)
 
         with request.app.state.lifecycle_lock:
             runtimes = [
@@ -2397,7 +2909,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     if not current:
                         raise RuntimeError("start job disappeared")
                     if current.state == "running":
-                        jobs.update(switch_job, state="running", port=current.port, runtime_id=current.runtime_id)
+                        jobs.update(
+                            switch_job,
+                            state="running",
+                            port=current.port,
+                            runtime_id=current.runtime_id,
+                            parallel=current.parallel,
+                        )
                         audit(request, "switch_completed", model=model_id, job=switch_job.id, start_job=start_job.id)
                         return
                     if current.state == "failed":

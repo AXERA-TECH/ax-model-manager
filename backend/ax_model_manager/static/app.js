@@ -13,6 +13,8 @@ let launchManifest = null;
 let launchMtpSupported = true;
 let launchDflashSupported = false;
 let launchPleCmmSupported = false;
+let launchSupportedParallels = [1];
+let launchMaxParallel = 1;
 let currentDemoUrl = '';
 let currentConfig = {};
 let selectedApiModel = null;
@@ -184,6 +186,18 @@ function liteWebUiUrl(activeModel) {
   return url.toString();
 }
 
+function concurrentBenchUrl(activeModel) {
+  const active = activeModel?.active_job;
+  if (!active?.port) return '';
+  const liteUrl = `${location.protocol}//${location.hostname}:18100/`;
+  const runtimeEndpoint = publicRuntimeOrigin(active.port);
+  const modelId = active.runtime_models?.[0] || activeModel.id || '';
+  const np = Number(active.parallel) || 1;
+  const managerPort = Number(location.port) || 18090;
+  const managerOrigin = publicRuntimeOrigin(managerPort);
+  return `${liteUrl}?endpoint=${encodeURIComponent(runtimeEndpoint)}&model=${encodeURIComponent(modelId)}&mode=concurrent&parallel=${encodeURIComponent(String(np))}&relay=${encodeURIComponent(managerOrigin + '/api/v1/concurrent-stream')}&metrics=${encodeURIComponent(managerOrigin + '/api/v1/resources/public')}`;
+}
+
 async function copyText(text, button) {
   try {
     await navigator.clipboard.writeText(text);
@@ -257,8 +271,9 @@ function renderActiveApi(models) {
   statePill.className = `pill ${stateClass(state)}`;
   const specLabel = specModeLabel(active);
   const specSuffix = specLabel ? ` · ${specLabel}` : '';
+  const npSuffix = Number(active.parallel) > 1 ? ` · NP=${active.parallel}` : '';
   statePill.textContent = activeModels.length === 1
-    ? `${selected.name} · ${stateLabel(state)}${specSuffix}`
+    ? `${selected.name} · ${stateLabel(state)}${specSuffix}${npSuffix}`
     : `${activeModels.length} 个运行时`;
 
   const tabs = document.createElement('div');
@@ -319,7 +334,8 @@ function renderActiveApi(models) {
   const configNode = document.createElement('div');
   configNode.className = 'message';
   configNode.style.margin = '0';
-  configNode.textContent = `投机解码 ${specLabel || '关闭'} · profile ${active.profile || 'default'}`;
+  const activeNp = Number(active.parallel) || 1;
+  configNode.textContent = `投机解码 ${specLabel || '关闭'} · 并发 NP=${activeNp} · profile ${active.profile || 'default'}`;
 
   const actions = [
     copyButton(base, '复制 Base URL'),
@@ -333,6 +349,20 @@ function renderActiveApi(models) {
     web.rel = 'noopener';
     web.textContent = '打开生图网页';
     actions.push(web);
+  } else {
+    const lite = document.createElement('a');
+    lite.className = 'button-link';
+    lite.href = liteWebUiUrl(selected);
+    lite.target = '_blank';
+    lite.rel = 'noopener';
+    lite.textContent = 'LiteWebUI';
+    const bench = document.createElement('a');
+    bench.className = 'button-link';
+    bench.href = concurrentBenchUrl(selected);
+    bench.target = '_blank';
+    bench.rel = 'noopener';
+    bench.textContent = '多用户并发测速';
+    actions.push(lite, bench);
   }
 
   const grid = document.createElement('div');
@@ -378,6 +408,7 @@ function renderLiteWebUi(models) {
   const frame = $('lite-webui-frame');
   const statePill = $('lite-webui-state');
   const openLink = $('lite-webui-open');
+  const concurrentLink = $('lite-webui-concurrent');
   const reloadButton = $('lite-webui-reload');
   const activeModels = models.filter(model => model.active_job?.port && !model.stopping);
   const desiredUrl = liteWebUiUrl(activeModels[0]);
@@ -387,6 +418,7 @@ function renderLiteWebUi(models) {
     frame.classList.add('hidden');
     frame.removeAttribute('src');
     openLink.classList.add('hidden');
+    if (concurrentLink) concurrentLink.classList.add('hidden');
     reloadButton.disabled = true;
     statePill.className = 'pill';
     statePill.textContent = '没有运行中的模型';
@@ -399,12 +431,19 @@ function renderLiteWebUi(models) {
   statePill.className = `pill ${stateClass(state)}`;
   const specLabel = specModeLabel(active);
   const specSuffix = specLabel ? ` · ${specLabel}` : '';
+  const npSuffix = Number(active.parallel) > 1 ? ` · NP=${active.parallel}` : '';
   statePill.textContent = activeModels.length === 1
-    ? `${activeModel.name} · ${stateLabel(state)}${specSuffix}`
+    ? `${activeModel.name} · ${stateLabel(state)}${specSuffix}${npSuffix}`
     : `${activeModels.length} 个运行时 · 首个 ${activeModel.name}`;
 
   openLink.classList.remove('hidden');
   openLink.href = desiredUrl;
+  if (concurrentLink) {
+    const isImageGen = (activeModel.capabilities || []).includes('image_gen');
+    const benchHref = isImageGen ? '' : concurrentBenchUrl(activeModel);
+    concurrentLink.classList.toggle('hidden', !benchHref);
+    if (benchHref) concurrentLink.href = benchHref;
+  }
   reloadButton.disabled = false;
   frame.classList.remove('hidden');
   if (currentDemoUrl !== desiredUrl) {
@@ -751,6 +790,23 @@ function renderModels(models, config = {}) {
 
     const metadata = document.createElement('div');
     metadata.className = 'metadata';
+    if (Number(model.max_parallel) > 1) {
+      const capPill = document.createElement('span');
+      capPill.className = 'pill accent';
+      capPill.textContent = `最大 ${model.max_parallel} 并发`;
+      const tiers = Array.isArray(model.supported_parallels) && model.supported_parallels.length
+        ? model.supported_parallels.join('/')
+        : String(model.max_parallel);
+      capPill.title = `支持并发档位：NP ${tiers}`;
+      metadata.append(capPill);
+    }
+    if (active?.port && !stopping && !isImageGen) {
+      const activeNpPill = document.createElement('span');
+      activeNpPill.className = 'pill running';
+      activeNpPill.textContent = `NP=${Number(active.parallel) || 1}`;
+      activeNpPill.title = '当前运行并发槽位 (-np)';
+      metadata.append(activeNpPill);
+    }
     for (const item of [
       model.manifest_source,
       formatSize(model.size_bytes),
@@ -849,6 +905,24 @@ function renderModels(models, config = {}) {
           }
         }
       }
+    }
+    if (active && active.port && !stopping && !isImageGen) {
+      const liteLink = document.createElement('a');
+      liteLink.className = 'small';
+      liteLink.href = liteWebUiUrl(model);
+      liteLink.target = '_blank';
+      liteLink.rel = 'noopener';
+      liteLink.textContent = 'LiteWebUI';
+      actions.append(liteLink);
+
+      const benchBtn = document.createElement('a');
+      benchBtn.className = 'small accent';
+      benchBtn.href = concurrentBenchUrl(model);
+      benchBtn.target = '_blank';
+      benchBtn.rel = 'noopener';
+      benchBtn.textContent = '多用户并发测速';
+      benchBtn.title = `在 LiteWebUI 中启动 NP=${Number(active.parallel) || 1} 多用户并发测速`;
+      actions.append(benchBtn);
     }
 
     card.append(title, id, metadata, message, actions);
@@ -1255,6 +1329,9 @@ async function openModelDialog(model) {
         ['网页', apiBase ? `${apiBase}${detail.manifest?.api?.web_ui || '/'}` : '—'],
       ] : [
         ['上下文', detail.max_context?.toLocaleString() || '—'],
+        ['并发能力', Number(detail.max_parallel) > 1
+          ? `最大 ${detail.max_parallel} 并发 (NP ${(detail.supported_parallels || [1]).join('/')})`
+          : '单并发 (NP=1)'],
         ['默认输出', detail.defaults?.max_output_tokens?.toLocaleString() || '—'],
         ['KV 缓存', detail.defaults?.kv_cache_quantization || '—'],
         ['注意力', detail.defaults?.attention_quantization || '—'],
@@ -1539,6 +1616,25 @@ function syncLaunchFieldStates() {
     const input = $(inputId);
     if (check && input) input.disabled = !check.checked;
   }
+  const effectiveNp = $('enable-parallel')?.checked
+    ? finiteNumber($('parallel')?.value, 1)
+    : 1;
+  const pillsContainer = $('parallel-pills');
+  if (pillsContainer) {
+    pillsContainer.querySelectorAll('.np-pill').forEach(btn => {
+      const npVal = Number(btn.dataset.np);
+      const supported = npVal <= launchMaxParallel;
+      btn.disabled = !supported;
+      btn.title = supported
+        ? `设置并发槽位 -np ${npVal}`
+        : '当前模型内核未包含该并发档位';
+      btn.classList.toggle('active', supported && effectiveNp === npVal);
+    });
+  }
+  const pleHint = $('parallel-ple-hint');
+  if (pleHint) {
+    pleHint.classList.toggle('hidden', !(launchPleCmmSupported && effectiveNp >= 16));
+  }
   const specMode = !$('mtp')?.disabled ? ($('mtp')?.value || 'off') : 'off';
   const specOn = specMode === 'on' || specMode === 'dflash';
   if ($('spec-draft-n-max')) $('spec-draft-n-max').disabled = !specOn;
@@ -1550,6 +1646,32 @@ function syncLaunchFieldStates() {
       el.disabled = !samplingOn;
     });
   }
+}
+
+function selectParallelTier(tier) {
+  const np = Number(tier);
+  if (!Number.isFinite(np) || np < 1 || np > launchMaxParallel) return;
+  if ($('enable-parallel')) $('enable-parallel').checked = true;
+  if ($('parallel')) $('parallel').value = String(np);
+  if (np >= 4) {
+    if ($('kv-unified')) $('kv-unified').checked = true;
+    const preset = np >= 16
+      ? { ctxcp: 2, cacheRam: 1024 }
+      : np >= 8
+        ? { ctxcp: 4, cacheRam: 1024 }
+        : { ctxcp: 6, cacheRam: 1024 };
+    if ($('enable-ctxcp') && $('ctxcp')) {
+      $('enable-ctxcp').checked = true;
+      $('ctxcp').value = String(preset.ctxcp);
+    }
+    if ($('enable-cache-ram') && $('cache-ram')) {
+      $('enable-cache-ram').checked = true;
+      $('cache-ram').value = String(preset.cacheRam);
+    }
+  } else if (np === 1) {
+    if ($('kv-unified')) $('kv-unified').checked = false;
+  }
+  syncLaunchFieldStates();
 }
 
 function onSpecTypeChanged() {
@@ -1598,6 +1720,12 @@ function currentLaunchPayload() {
     } else {
       payload[fieldName] = tri;
     }
+  }
+
+  if ($('kv-unified')?.checked) {
+    payload.kv_unified = true;
+  } else {
+    unsetFields.push('kv_unified');
   }
 
   for (const [checkId, inputId, fieldName] of TOGGLE_NUMBER_FIELDS) {
@@ -1725,7 +1853,13 @@ function applyLaunchProfile(name) {
     else if (rawPle === 'auto') pleUiValue = 'auto';
   }
   if ($('ple-cmm')) $('ple-cmm').value = launchPleCmmSupported ? pleUiValue : 'default';
-  $('extra-args').value = formatExtraArgsText(profile.extra_args);
+  const rawExtraArgs = Array.isArray(profile.extra_args) ? profile.extra_args : [];
+  const hasKvuExtra = rawExtraArgs.some(item => item === '-kvu' || item === '--kv-unified');
+  if ($('kv-unified')) {
+    $('kv-unified').checked = profile.kv_unified === true || (profile.kv_unified !== false && hasKvuExtra);
+  }
+  const cleanedExtraArgs = rawExtraArgs.filter(item => item !== '-kvu' && item !== '--kv-unified');
+  $('extra-args').value = formatExtraArgsText(cleanedExtraArgs);
 
   const sampling = profile.sampling || {};
   const hasSampling = Object.keys(sampling).length > 0;
@@ -1757,6 +1891,11 @@ async function openLaunchDialog(model, mode = 'start') {
     launchMtpSupported = detail.mtp_supported !== false;
     launchDflashSupported = Boolean(detail.dflash_supported);
     launchPleCmmSupported = Boolean(detail.ple_cmm_supported);
+    launchSupportedParallels = Array.isArray(detail.supported_parallels) && detail.supported_parallels.length
+      ? detail.supported_parallels
+      : [1];
+    launchMaxParallel = Number(detail.max_parallel) || Math.max(...launchSupportedParallels, 1);
+    if ($('parallel')) $('parallel').max = String(launchMaxParallel);
     const pleCmmInput = $('ple-cmm');
     if (pleCmmInput) {
       pleCmmInput.disabled = !launchPleCmmSupported;
@@ -2146,6 +2285,13 @@ $('launch-preview').onclick = previewLaunchCommand;
 for (const [checkId] of TOGGLE_NUMBER_FIELDS) {
   if ($(checkId)) $(checkId).onchange = syncLaunchFieldStates;
 }
+if ($('parallel')) {
+  $('parallel').addEventListener('input', syncLaunchFieldStates);
+  $('parallel').addEventListener('change', syncLaunchFieldStates);
+}
+document.querySelectorAll('#parallel-pills .np-pill').forEach(btn => {
+  btn.addEventListener('click', () => selectParallelTier(Number(btn.dataset.np)));
+});
 if ($('mtp')) $('mtp').onchange = onSpecTypeChanged;
 if ($('enable-sampling')) $('enable-sampling').onchange = syncLaunchFieldStates;
 $('copy-launch-command').onclick = () => {

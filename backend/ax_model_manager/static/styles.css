@@ -229,6 +229,7 @@ code, pre, .mono {
 .pill.running { background: var(--green-soft); color: var(--green); font-weight: 600; }
 .pill.loading { background: var(--orange-soft); color: var(--orange); font-weight: 600; }
 .pill.failed { background: var(--red-soft); color: var(--red); font-weight: 600; }
+.pill.accent { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .metadata { display: flex; flex-wrap: wrap; gap: 5px; }
 
 /* ---------- Quick verify ---------- */
@@ -368,9 +369,11 @@ code, pre, .mono {
   font-size: 10.5px; font-weight: 500; color: var(--text);
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
 }
-.small:hover { background: var(--surface-3); }
+.small:hover { background: var(--surface-3); text-decoration: none; }
 .small.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .small.primary:hover { background: #0071e3; }
+.small.accent { background: var(--accent-soft); border-color: rgba(10, 132, 255, .28); color: var(--accent); font-weight: 600; }
+.small.accent:hover { background: var(--accent); color: #fff; text-decoration: none; }
 .small.danger { color: var(--red); border-color: rgba(255, 59, 48, .25); background: var(--red-soft); }
 
 /* ---------- API boxes ---------- */
@@ -557,6 +560,35 @@ dialog::backdrop { background: rgba(0, 0, 0, .35); backdrop-filter: blur(5px); }
 .form-grid .checkbox { flex-direction: row; align-items: center; gap: 7px; }
 .form-grid .toggle-head { display: inline-flex; align-items: center; gap: 6px; }
 .form-grid .toggle-head input[type="checkbox"] { width: auto; height: auto; accent-color: var(--accent); margin: 0; }
+.parallel-controls { display: flex; align-items: center; gap: 6px; }
+.parallel-controls input[type="number"] { width: 64px; flex: none; }
+.pill-picker { display: inline-flex; align-items: center; gap: 4px; flex: 1; }
+.np-pill {
+  flex: 1;
+  min-width: 30px;
+  height: 34px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.np-pill:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.np-pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.np-pill:disabled { opacity: 0.35; cursor: not-allowed; }
+.field-hint {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--orange);
+  background: var(--orange-soft);
+  border: 1px solid rgba(255, 159, 10, .25);
+  border-radius: 7px;
+  padding: 4px 8px;
+  line-height: 1.4;
+}
 .form-grid input:disabled, .form-grid select:disabled { opacity: 0.45; cursor: not-allowed; }
 .form-grid .span-all { grid-column: 1 / -1; }
 .section-head { margin-top: 18px; margin-bottom: 10px; }

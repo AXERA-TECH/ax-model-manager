@@ -18,7 +18,7 @@ ARTIFACT_KINDS = {
 }
 PROFILE_KEYS = {
     "context", "batch", "ubatch", "cache_prompt", "cache_ram", "ctxcp", "cache_reuse",
-    "jinja", "mtp", "spec_type", "spec_draft_n_max", "spec_draft_sampling",
+    "kv_unified", "jinja", "mtp", "spec_type", "spec_draft_n_max", "spec_draft_sampling",
     "reasoning", "reasoning_effort", "reasoning_preserve", "ple_cmm",
     "image_max_tokens", "parallel", "port", "startup_timeout_seconds", "sampling",
     "metrics", "threads", "http_threads", "env", "extra_args",
@@ -38,8 +38,10 @@ SUPPORTED_PROFILE_ENV = {
     "MALLOC_MMAP_THRESHOLD_",
     "MALLOC_TRIM_THRESHOLD_",
     "GGML_AXERA_DFLASH_ADAPTIVE",
+    "GGML_AXERA_NVME_CMM",
     "GGML_AXERA_Q4E_PLE_CMM",
     "GGML_AXERA_Q4E_PLE_CMM_HEADROOM_MIB",
+    "LLAMA_DFLASH_MAX_CONC",
 }
 SAMPLING_KEYS = {
     "temperature", "top_k", "top_p", "min_p", "repeat_last_n",
@@ -197,7 +199,7 @@ def _validate_profiles(profiles: Any) -> tuple[dict[str, Any], list[str], list[s
             else:
                 clean[field_name] = value
 
-        for bool_field in ("cache_prompt", "jinja", "mtp", "metrics", "reasoning_preserve"):
+        for bool_field in ("cache_prompt", "kv_unified", "jinja", "mtp", "metrics", "reasoning_preserve"):
             if bool_field in profile and not isinstance(profile[bool_field], bool):
                 errors.append(f"profiles.{name}.{bool_field} must be boolean")
             elif bool_field in profile:
@@ -594,6 +596,99 @@ def validate_manifest(manifest: Any, model_dir: Path) -> ManifestResult:
     return ManifestResult(normalized, errors, warnings)
 
 
+_PARALLEL_16_RE = re.compile(
+    r"(?:batch16|batch_decode_b16|(?:^|[^0-9])16x[48](?:$|[^0-9]))",
+    re.IGNORECASE,
+)
+_PARALLEL_8_RE = re.compile(
+    r"(?:batch8|batch_decode_b8|(?:^|[^0-9])8x[48](?:$|[^0-9]))",
+    re.IGNORECASE,
+)
+_PARALLEL_4_RE = re.compile(
+    r"(?:batch4|batch_decode_b4|(?:^|[^0-9])4x[48](?:$|[^0-9]))",
+    re.IGNORECASE,
+)
+
+
+def detect_kernel_parallels(model_dir: Path) -> list[int]:
+    """Detect supported multi-user concurrency tiers from a package's kernels directory."""
+
+    kernels_dir = model_dir / "kernels"
+    if not kernels_dir.is_dir():
+        return [1]
+
+    candidates: list[str] = []
+    try:
+        for entry in kernels_dir.iterdir():
+            candidates.append(entry.name)
+    except OSError:
+        pass
+
+    manifest_path = kernels_dir / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = None
+        if isinstance(data, dict):
+            kernels = data.get("kernels")
+            if isinstance(kernels, dict):
+                for key, value in kernels.items():
+                    candidates.append(str(key))
+                    if isinstance(value, str):
+                        candidates.append(value)
+                    elif isinstance(value, dict):
+                        for subkey in ("name", "file", "path", "kernel"):
+                            subval = value.get(subkey)
+                            if isinstance(subval, str):
+                                candidates.append(subval)
+            elif isinstance(kernels, list):
+                for item in kernels:
+                    if isinstance(item, str):
+                        candidates.append(item)
+                    elif isinstance(item, dict):
+                        for subkey in ("name", "file", "path", "kernel"):
+                            subval = item.get(subkey)
+                            if isinstance(subval, str):
+                                candidates.append(subval)
+
+    banks_path = kernels_dir / "dflash2-banks.json"
+    if banks_path.is_file():
+        try:
+            data = json.loads(banks_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = None
+        if isinstance(data, dict):
+            for section_key in ("kernels", "banks", "variants"):
+                section = data.get(section_key)
+                if isinstance(section, dict):
+                    for key, value in section.items():
+                        candidates.append(str(key))
+                        if isinstance(value, str):
+                            candidates.append(value)
+                        elif isinstance(value, dict):
+                            for subkey, subval in value.items():
+                                candidates.append(str(subkey))
+                                if isinstance(subval, str):
+                                    candidates.append(subval)
+                elif isinstance(section, list):
+                    for item in section:
+                        if isinstance(item, str):
+                            candidates.append(item)
+                        elif isinstance(item, dict):
+                            for subval in item.values():
+                                if isinstance(subval, str):
+                                    candidates.append(subval)
+
+    if any(_PARALLEL_16_RE.search(name) for name in candidates):
+        return [1, 4, 8, 16]
+    if any(_PARALLEL_8_RE.search(name) for name in candidates):
+        return [1, 4, 8]
+    if any(_PARALLEL_4_RE.search(name) for name in candidates):
+        return [1, 4]
+    return [1]
+
+
 def infer_manifest(model_dir: Path) -> dict[str, Any]:
     """Create a conservative draft manifest without modifying the model directory."""
 
@@ -689,7 +784,9 @@ def infer_manifest(model_dir: Path) -> dict[str, Any]:
     # Their launch semantics differ from general LLM packages, so infer their
     # recommended server/task defaults from the package's own run.sh instead
     # of falling back to a generic 32K/4096 LLM profile.
+    is_general_llm = binary.name == "llama-server"
     if "voxcpm2" in folder_name or "--voxcpm2-acoustic" in package_text:
+        is_general_llm = False
         acoustic = next(
             (item for item in model_dir.rglob("*.gguf") if "acoustic" in item.name.lower()),
             None,
@@ -719,6 +816,7 @@ def infer_manifest(model_dir: Path) -> dict[str, Any]:
             },
         }
     elif "minicpm-ocr" in folder_name or "minicpm-ocr" in package_text:
+        is_general_llm = False
         capabilities = ["image", "text"]
         max_context = 4096
         default_profile = {
@@ -733,10 +831,12 @@ def infer_manifest(model_dir: Path) -> dict[str, Any]:
             "sampling": {"temperature": 0.0, "top_k": 1},
         }
     elif "qwen3-asr" in folder_name or "qwen3-asr" in package_text:
+        is_general_llm = False
         capabilities = ["audio"]
         max_context = 4096
         default_profile = {"context": 4096}
     elif "hy-mt2" in folder_name or "hy-mt2" in package_text:
+        is_general_llm = False
         # Follow the model README's run.sh -s defaults: 16K context,
         # prompt cache in host RAM, and CTXCP=8. The generic LLM fallback
         # uses 32K/0/0, which does not match the package recommendation.
@@ -752,6 +852,7 @@ def infer_manifest(model_dir: Path) -> dict[str, Any]:
             "reasoning": "off",
         }
     elif binary.name == "llama-tts":
+        is_general_llm = False
         capabilities = ["tts"]
         max_context = 4096
         runtime_type = "task"
@@ -759,6 +860,32 @@ def infer_manifest(model_dir: Path) -> dict[str, Any]:
             "context": 4096,
             "sampling": {"temperature": 0.9, "top_k": 50},
         }
+
+    profiles: dict[str, Any] = {"default": default_profile}
+    if is_general_llm and "audio" not in capabilities and "tts" not in capabilities:
+        kernel_parallels = detect_kernel_parallels(model_dir)
+        # Cap default cache_ram at 1024 MiB across multi-user profiles so boards with
+        # 5.8-6 GiB OS RAM (e.g. 58 GiB CMM split) never trigger Linux OOM-killer.
+        for tier, ctxcp_val, cache_ram_val in ((4, 6, 1024), (8, 4, 1024), (16, 2, 1024)):
+            if tier not in kernel_parallels:
+                continue
+            multi_profile: dict[str, Any] = {
+                "parallel": tier,
+                "kv_unified": True,
+                "context": 131072,
+                "batch": 4096,
+                "ubatch": 4096,
+                "ctxcp": ctxcp_val,
+                "cache_ram": cache_ram_val,
+                "mtp": False,
+                "reasoning": "off",
+                "sampling": {"temperature": 0.0},
+            }
+            for preserved_key in ("spec_type", "spec_draft_n_max", "image_max_tokens"):
+                if preserved_key in default_profile:
+                    multi_profile[preserved_key] = default_profile[preserved_key]
+            profiles[f"multi-{tier}"] = multi_profile
+            max_context = max(max_context, 131072)
 
     return {
         "schema_version": 1,
@@ -773,7 +900,7 @@ def infer_manifest(model_dir: Path) -> dict[str, Any]:
         "runtime_type": runtime_type,
         "max_context": max_context,
         "estimated_cmm_mb": estimated_cmm_mb,
-        "profiles": {"default": default_profile},
+        "profiles": profiles,
     }
 
 

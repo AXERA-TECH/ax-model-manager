@@ -11,7 +11,7 @@
     } catch (_) {}
   </script>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/ui/styles.css">
+  <link rel="stylesheet" href="/ui/styles.css?v=0.8.8">
 </head>
 <body>
 <header class="topnav">
@@ -180,6 +180,7 @@
         <div class="demo-actions">
           <span id="lite-webui-state" class="pill">没有运行中的模型</span>
           <a id="lite-webui-open" class="button-link" href="#" target="_blank" rel="noopener">打开</a>
+          <a id="lite-webui-concurrent" class="button-link hidden" href="#" target="_blank" rel="noopener">多用户并发测速</a>
           <button id="lite-webui-reload" type="button" class="btn small">刷新</button>
         </div>
       </div>
@@ -372,6 +373,9 @@
           <span class="toggle-head"><input id="enable-image-max-tokens" type="checkbox"><span>图像最大 Token (--image-max-tokens)</span></span>
           <input id="image-max-tokens" type="number" min="0" step="64" placeholder="如 768">
         </label>
+        <label class="checkbox" title="多并发共享统一分页 KV 缓存池 (-kvu)，推荐 NP > 1 时开启">
+          <input id="kv-unified" type="checkbox"> 统一 KV 缓存 (-kvu)
+        </label>
         <label class="checkbox"><input id="metrics" type="checkbox"> 启用 /metrics (--metrics)</label>
       </div>
 
@@ -434,9 +438,18 @@
             <option value="off">关闭 / 走 SSD 页缓存 (0)</option>
           </select>
         </label>
-        <label class="toggle-field">
+        <label class="toggle-field parallel-field">
           <span class="toggle-head"><input id="enable-parallel" type="checkbox"><span>并发槽位 (-np)</span></span>
-          <input id="parallel" type="number" min="1" max="16" value="1">
+          <div class="parallel-controls">
+            <div id="parallel-pills" class="pill-picker" role="group" aria-label="并发槽位快捷档位">
+              <button type="button" class="np-pill" data-np="1">1</button>
+              <button type="button" class="np-pill" data-np="4">4</button>
+              <button type="button" class="np-pill" data-np="8">8</button>
+              <button type="button" class="np-pill" data-np="16">16</button>
+            </div>
+            <input id="parallel" type="number" min="1" max="16" value="1">
+          </div>
+          <span id="parallel-ple-hint" class="field-hint hidden">48G CMM 机型建议关闭 PLE 常驻 (ple_cmm=off)</span>
         </label>
         <label class="toggle-field">
           <span class="toggle-head"><input id="enable-threads" type="checkbox"><span>CPU 线程 (-t)</span></span>
@@ -549,6 +562,6 @@
   </dialog>
 
 
-<script src="/ui/app.js"></script>
+<script src="/ui/app.js?v=0.8.8"></script>
 </body>
 </html>

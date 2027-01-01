@@ -61,7 +61,7 @@ class FakeSubprocessManager:
                     break
                 if time.monotonic() >= deadline:
                     break
-                time.sleep(0.05)
+                time.sleep(0.002)
             if waited == 0:
                 os.killpg(pid, signal.SIGKILL)
                 waited, status = os.waitpid(pid, 0)

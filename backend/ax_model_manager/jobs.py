@@ -31,6 +31,7 @@ class Job:
     exit_code: int | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
     profile: str | None = None
+    parallel: int | None = None
     mtp: bool | None = None
     spec_type: str | None = None
     health_path: str | None = None
@@ -53,6 +54,7 @@ class Job:
             "runtime_endpoint": self.runtime_endpoint,
             "exit_code": self.exit_code,
             "profile": self.profile,
+            "parallel": self.parallel,
             "mtp": self.mtp,
             "spec_type": self.spec_type,
             "events": list(self.events),
